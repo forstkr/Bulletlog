@@ -58,6 +58,7 @@ export default function App() {
     migrateMultipleEntries,
     scheduleEntry,
     deleteEntry,
+    purgeDuplicateEntries,
     syncFromGoogleCalendar,
   } = useJournal(isAuthenticated);
 
@@ -75,6 +76,7 @@ export default function App() {
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [guideModalOpen, setGuideModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [isDeduplicating, setIsDeduplicating] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<JournalEntry | null>(null);
   const [committingDeleteIds, setCommittingDeleteIds] = useState<Set<string>>(
     () => new Set()
@@ -329,6 +331,96 @@ export default function App() {
     );
   }, [entries, pendingDelete, committingDeleteIds]);
 
+  const duplicateEvents = useMemo(() => {
+    const eventEntries = visibleEntries.filter((e) => e.type === 'event');
+    if (eventEntries.length < 2) return [];
+
+    const parent = eventEntries.map((_, idx) => idx);
+    const find = (x: number): number => {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    };
+    const union = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
+
+    const byNormId = new Map<string, number>();
+    const bySignature = new Map<string, number>();
+
+    eventEntries.forEach((entry, idx) => {
+      const rawId = entry.googleEventId?.trim();
+      if (rawId) {
+        const normId = rawId.replace(/@google\.com$/i, '');
+        const prevIdx = byNormId.get(normId);
+        if (prevIdx !== undefined) {
+          union(idx, prevIdx);
+        } else {
+          byNormId.set(normId, idx);
+        }
+      }
+
+      const signature = `${entry.dateKey}|${entry.eventTime || ''}|${entry.content.trim()}`;
+      const prevSigIdx = bySignature.get(signature);
+      if (prevSigIdx !== undefined) {
+        union(idx, prevSigIdx);
+      } else {
+        bySignature.set(signature, idx);
+      }
+    });
+
+    const groups = new Map<number, JournalEntry[]>();
+    eventEntries.forEach((entry, idx) => {
+      const root = find(idx);
+      const list = groups.get(root) ?? [];
+      list.push(entry);
+      groups.set(root, list);
+    });
+
+    const toDelete: JournalEntry[] = [];
+    groups.forEach((group) => {
+      if (group.length < 2) return;
+
+      // Keep 1 entry: prefer entries with googleEventId, then earliest createdAt
+      const sorted = [...group].sort((a, b) => {
+        const aHasId = Boolean(a.googleEventId && a.googleEventId.trim());
+        const bHasId = Boolean(b.googleEventId && b.googleEventId.trim());
+        if (aHasId !== bHasId) return aHasId ? -1 : 1;
+        return a.createdAt - b.createdAt;
+      });
+
+      toDelete.push(...sorted.slice(1));
+    });
+
+    return toDelete;
+  }, [visibleEntries]);
+
+  const handleDeduplicateEvents = useCallback(async () => {
+    if (isDeduplicating || duplicateEvents.length === 0) return;
+
+    const count = duplicateEvents.length;
+    const confirmed = window.confirm(
+      `불렛로그에 중복 저장된 일정 ${count}개를 정리할까요? (구글 캘린더 원본 일정은 삭제되지 않습니다.)`
+    );
+    if (!confirmed) return;
+
+    setIsDeduplicating(true);
+    try {
+      const deletedCount = await purgeDuplicateEntries(
+        duplicateEvents.map((e) => e.id)
+      );
+      if (deletedCount > 0) {
+        showToast({ message: `중복 일정 ${deletedCount}개를 정리했습니다.` });
+      }
+    } finally {
+      setIsDeduplicating(false);
+    }
+  }, [isDeduplicating, duplicateEvents, purgeDuplicateEntries, showToast]);
+
   const openTaskCount = useMemo(
     () =>
       visibleEntries.filter((e) => e.type === 'task' && e.status === 'open')
@@ -391,7 +483,10 @@ export default function App() {
           isCalendarConfigured={isCalendarConfigured}
           isSyncing={isCalendarSyncing}
           lastSyncedTime={lastCalendarSyncedTime}
+          duplicateCount={duplicateEvents.length}
+          isDeduplicating={isDeduplicating}
           onSync={handleManualCalendarSync}
+          onDeduplicate={handleDeduplicateEvents}
           onOpenGuide={() => setGuideModalOpen(true)}
         />
 

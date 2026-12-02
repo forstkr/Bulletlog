@@ -765,6 +765,33 @@ export function useJournal(enabled = true) {
     }
   }, [enabled]);
 
+  /**
+   * Batch-delete duplicate local entries directly in storage (Firestore)
+   * without calling Google Calendar delete API.
+   */
+  const purgeDuplicateEntries = useCallback(
+    async (ids: string[]): Promise<number> => {
+      const uniqueIds = Array.from(new Set(ids)).filter(Boolean);
+      if (uniqueIds.length === 0) return 0;
+
+      const idSet = new Set(uniqueIds);
+      try {
+        await Promise.all(
+          uniqueIds.map((id) => journalRepository.deleteEntry(id))
+        );
+        entriesRef.current = entriesRef.current.filter(
+          (item) => !idSet.has(item.id)
+        );
+        setEntries((prev) => prev.filter((item) => !idSet.has(item.id)));
+        return uniqueIds.length;
+      } catch {
+        setSyncError('중복 일정 정리에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+        return 0;
+      }
+    },
+    []
+  );
+
   return {
     entries,
     isLoading,
@@ -783,6 +810,7 @@ export function useJournal(enabled = true) {
     migrateMultipleEntries,
     scheduleEntry,
     deleteEntry,
+    purgeDuplicateEntries,
     restoreEntry,
     syncFromGoogleCalendar,
   };

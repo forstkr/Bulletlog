@@ -1,10 +1,13 @@
-import { CalendarCheck2, HelpCircle, RefreshCw } from 'lucide-react';
+import { CalendarCheck2, CopyMinus, HelpCircle, RefreshCw } from 'lucide-react';
 
 interface CalendarSyncBarProps {
   isCalendarConfigured: boolean;
   isSyncing: boolean;
   lastSyncedTime: string | null;
+  duplicateCount: number;
+  isDeduplicating: boolean;
   onSync: () => Promise<void>;
+  onDeduplicate: () => Promise<void>;
   onOpenGuide: () => void;
 }
 
@@ -12,31 +15,52 @@ export function CalendarSyncBar({
   isCalendarConfigured,
   isSyncing,
   lastSyncedTime,
+  duplicateCount,
+  isDeduplicating,
   onSync,
+  onDeduplicate,
   onOpenGuide,
 }: CalendarSyncBarProps) {
   return (
     <div className="max-w-6xl mx-auto px-5 pt-4 md:px-10 md:pt-5 flex items-center justify-end gap-2">
-      {isCalendarConfigured && (
-        <div className="flex items-center gap-2.5">
-          {lastSyncedTime && (
-            <span className="hidden sm:inline-flex items-center gap-1 text-xs text-zinc-400 tabular-nums whitespace-nowrap">
+      {(isCalendarConfigured || duplicateCount > 0) && (
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          {isCalendarConfigured && lastSyncedTime && (
+            <span className="hidden sm:inline-flex items-center gap-1 text-xs text-zinc-400 tabular-nums whitespace-nowrap mr-0.5">
               <CalendarCheck2 className="w-3.5 h-3.5 text-zinc-400" />
               <span>{lastSyncedTime} 동기화됨</span>
             </span>
           )}
-          <button
-            type="button"
-            onClick={() => void onSync()}
-            disabled={isSyncing}
-            aria-label="구글 캘린더 동기화"
-            className="inline-flex items-center gap-1.5 min-h-[40px] md:min-h-[32px] px-3 py-1 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:border-zinc-300 hover:bg-zinc-50 active:bg-zinc-100 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
-            />
-            <span>{isSyncing ? '동기화 중...' : '동기화'}</span>
-          </button>
+
+          {duplicateCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void onDeduplicate()}
+              disabled={isDeduplicating}
+              aria-label={`중복 일정 ${duplicateCount}개 정리`}
+              className="inline-flex items-center gap-1.5 min-h-[40px] md:min-h-[32px] px-3 py-1 rounded-lg border border-amber-200 bg-amber-50/70 text-xs font-medium text-amber-800 hover:bg-amber-100/70 hover:border-amber-300 active:bg-amber-100 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 tabular-nums"
+            >
+              <CopyMinus className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isDeduplicating ? '정리 중...' : `중복 정리 (${duplicateCount})`}
+              </span>
+            </button>
+          )}
+
+          {isCalendarConfigured && (
+            <button
+              type="button"
+              onClick={() => void onSync()}
+              disabled={isSyncing}
+              aria-label="구글 캘린더 동기화"
+              className="inline-flex items-center gap-1.5 min-h-[40px] md:min-h-[32px] px-3 py-1 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:border-zinc-300 hover:bg-zinc-50 active:bg-zinc-100 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+              />
+              <span>{isSyncing ? '동기화 중...' : '동기화'}</span>
+            </button>
+          )}
         </div>
       )}
 
