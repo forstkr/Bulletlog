@@ -73,7 +73,12 @@ export function FutureLogView({
     const map = new Map<string, JournalEntry[]>();
     entries
       .filter((e) => e.scope === 'future')
-      .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+      .sort((a, b) => {
+        const aDone = a.status === 'done' ? 1 : 0;
+        const bDone = b.status === 'done' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return a.order - b.order || a.createdAt - b.createdAt;
+      })
       .forEach((entry) => {
         const list = map.get(entry.dateKey) ?? [];
         list.push(entry);

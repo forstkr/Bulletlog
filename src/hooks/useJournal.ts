@@ -44,6 +44,100 @@ function makeEventSignature(
   return `${dateKey}|${eventTime ?? ''}|${content.trim()}`;
 }
 
+const BULLET_TYPE_ORDER: Record<BulletType, number> = {
+  event: 0,
+  task: 1,
+  note: 2,
+};
+
+interface InsertOrderPlan {
+  order: number;
+  shifts: Array<{ id: string; nextOrder: number }>;
+}
+
+/**
+ * Computes insertion order for a new entry within the same scope + dateKey.
+ * - Indented items (indent === 1) append to the end so they stay beneath their parent.
+ * - Top-level items (indent === 0) insert at the end of their type zone
+ *   (event -> task -> note) among active (status !== 'done') entries,
+ *   shifting trailing items' order forward by +1.
+ */
+function computeInsertOrderPlan(
+  existingEntries: JournalEntry[],
+  scope: LogScope,
+  dateKey: string,
+  type: BulletType,
+  indent: 0 | 1
+): InsertOrderPlan {
+  const matching = existingEntries
+    .filter((item) => item.scope === scope && item.dateKey === dateKey)
+    .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+
+  if (matching.length === 0) {
+    return { order: 0, shifts: [] };
+  }
+
+  if (indent === 1) {
+    const maxOrder = Math.max(...matching.map((item) => item.order));
+    return { order: maxOrder + 1, shifts: [] };
+  }
+
+  const activeItems = matching.filter((item) => item.status !== 'done');
+  if (activeItems.length === 0) {
+    const maxOrder = Math.max(...matching.map((item) => item.order));
+    return { order: maxOrder + 1, shifts: [] };
+  }
+
+  const targetRank = BULLET_TYPE_ORDER[type];
+
+  let anchorEndIdx = -1;
+  let i = 0;
+  while (i < activeItems.length) {
+    const groupRank = BULLET_TYPE_ORDER[activeItems[i].type];
+    let groupEndIdx = i;
+    while (
+      groupEndIdx + 1 < activeItems.length &&
+      (activeItems[groupEndIdx + 1].indent ?? 0) === 1
+    ) {
+      groupEndIdx += 1;
+    }
+
+    if (groupRank <= targetRank) {
+      anchorEndIdx = groupEndIdx;
+    }
+
+    i = groupEndIdx + 1;
+  }
+
+  const insertActiveIdx = anchorEndIdx + 1;
+  const insertOrder =
+    insertActiveIdx === 0
+      ? activeItems[0].order
+      : activeItems[insertActiveIdx - 1].order + 1;
+
+  const trailingActiveIds = new Set(
+    activeItems.slice(insertActiveIdx).map((item) => item.id)
+  );
+
+  const shifts: Array<{ id: string; nextOrder: number }> = [];
+  let minAllowedOrder = insertOrder + 1;
+
+  for (const item of matching) {
+    const mustFollowInsert =
+      trailingActiveIds.has(item.id) || item.order >= insertOrder;
+
+    if (mustFollowInsert) {
+      const nextOrder = Math.max(item.order + 1, minAllowedOrder);
+      if (nextOrder !== item.order) {
+        shifts.push({ id: item.id, nextOrder });
+      }
+      minAllowedOrder = nextOrder + 1;
+    }
+  }
+
+  return { order: insertOrder, shifts };
+}
+
 export function useJournal(enabled = true) {
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [hasLoadedSnapshot, setHasLoadedSnapshot] = useState(false);
@@ -167,6 +261,15 @@ export function useJournal(enabled = true) {
 
       if (!content) return null;
 
+      const normalizedIndent: 0 | 1 = indent === 1 ? 1 : 0;
+      const plan = computeInsertOrderPlan(
+        entriesRef.current,
+        scope,
+        dateKey,
+        type,
+        normalizedIndent
+      );
+
       const now = Date.now();
       const newEntry: JournalEntry = {
         id: generateId(),
@@ -176,9 +279,9 @@ export function useJournal(enabled = true) {
         status: 'open',
         content,
         priority: Boolean(priority),
-        indent: indent === 1 ? 1 : 0,
+        indent: normalizedIndent,
         eventTime,
-        order: getNextOrder(scope, dateKey),
+        order: plan.order,
         migratedToId: null,
         googleEventId: null,
         googleUpdatedAt: null,
@@ -187,6 +290,24 @@ export function useJournal(enabled = true) {
       };
 
       try {
+        if (plan.shifts.length > 0) {
+          const shiftMap = new Map(plan.shifts.map((s) => [s.id, s.nextOrder]));
+          const updatedEntries = entriesRef.current.map((item) => {
+            const shiftedOrder = shiftMap.get(item.id);
+            return shiftedOrder !== undefined
+              ? { ...item, order: shiftedOrder }
+              : item;
+          });
+          entriesRef.current = [...updatedEntries, newEntry];
+          setEntries(updatedEntries);
+          await Promise.all(
+            plan.shifts.map((s) =>
+              journalRepository.updateEntry(s.id, { order: s.nextOrder })
+            )
+          );
+        } else {
+          entriesRef.current = [...entriesRef.current, newEntry];
+        }
         await journalRepository.addEntry(newEntry);
         void pushCreatedEventToCalendar(newEntry);
         return newEntry;
@@ -197,7 +318,7 @@ export function useJournal(enabled = true) {
         return null;
       }
     },
-    [getNextOrder, pushCreatedEventToCalendar]
+    [pushCreatedEventToCalendar]
   );
 
   const toggleTaskStatus = useCallback(async (entry: JournalEntry): Promise<void> => {
@@ -379,7 +500,7 @@ export function useJournal(enabled = true) {
         status: 'open',
         content: entry.content,
         priority: Boolean(entry.priority),
-        indent: 0,
+        indent: entry.indent === 1 ? 1 : 0,
         eventTime: entry.eventTime ?? null,
         order: getNextOrder(targetScope, targetDateKey),
         migratedToId: null,
@@ -427,7 +548,7 @@ export function useJournal(enabled = true) {
             status: 'open',
             content: entry.content,
             priority: Boolean(entry.priority),
-            indent: 0,
+            indent: entry.indent === 1 ? 1 : 0,
             eventTime: entry.eventTime ?? null,
             order: nextOrder,
             migratedToId: null,
@@ -469,7 +590,7 @@ export function useJournal(enabled = true) {
         status: 'open',
         content: entry.content,
         priority: Boolean(entry.priority),
-        indent: 0,
+        indent: entry.indent === 1 ? 1 : 0,
         eventTime: entry.eventTime ?? null,
         order: getNextOrder('future', futureMonthKey),
         migratedToId: null,
@@ -610,7 +731,6 @@ export function useJournal(enabled = true) {
 
       const byGoogleId = new Map<string, JournalEntry>();
       const staleOrUnlinkedBySignature = new Map<string, JournalEntry[]>();
-      const maxOrderByDateKey = new Map<string, number>();
       const linkedLocalIds = new Set<string>();
 
       const registerGoogleId = (id: string, item: JournalEntry) => {
@@ -648,13 +768,6 @@ export function useJournal(enabled = true) {
           const list = staleOrUnlinkedBySignature.get(sig) ?? [];
           list.push(item);
           staleOrUnlinkedBySignature.set(sig, list);
-        }
-
-        if (item.scope === 'daily') {
-          const prev = maxOrderByDateKey.get(item.dateKey) ?? -1;
-          if (item.order > prev) {
-            maxOrderByDateKey.set(item.dateKey, item.order);
-          }
         }
       }
 
@@ -696,8 +809,28 @@ export function useJournal(enabled = true) {
         }
 
         if (!existing) {
-          const nextOrder = (maxOrderByDateKey.get(remote.dateKey) ?? -1) + 1;
-          maxOrderByDateKey.set(remote.dateKey, nextOrder);
+          const plan = computeInsertOrderPlan(
+            entriesRef.current,
+            'daily',
+            remote.dateKey,
+            'event',
+            0
+          );
+
+          if (plan.shifts.length > 0) {
+            const shiftMap = new Map(plan.shifts.map((s) => [s.id, s.nextOrder]));
+            entriesRef.current = entriesRef.current.map((item) => {
+              const shiftedOrder = shiftMap.get(item.id);
+              return shiftedOrder !== undefined
+                ? { ...item, order: shiftedOrder }
+                : item;
+            });
+            await Promise.all(
+              plan.shifts.map((s) =>
+                journalRepository.updateEntry(s.id, { order: s.nextOrder })
+              )
+            );
+          }
 
           const now = Date.now();
           const created: JournalEntry = {
@@ -710,7 +843,7 @@ export function useJournal(enabled = true) {
             priority: false,
             indent: 0,
             eventTime: remote.eventTime,
-            order: nextOrder,
+            order: plan.order,
             migratedToId: null,
             googleEventId: remote.googleEventId,
             googleUpdatedAt: remote.googleUpdatedAt,

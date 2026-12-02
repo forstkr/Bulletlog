@@ -85,7 +85,12 @@ export function DailyLogView({
     () =>
       entries
         .filter((e) => e.scope === 'daily' && e.dateKey === dateKey)
-        .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt),
+        .sort((a, b) => {
+          const aDone = a.status === 'done' ? 1 : 0;
+          const bDone = b.status === 'done' ? 1 : 0;
+          if (aDone !== bDone) return aDone - bDone;
+          return a.order - b.order || a.createdAt - b.createdAt;
+        }),
     [entries, dateKey]
   );
 

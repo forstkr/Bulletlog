@@ -117,7 +117,12 @@ export function MonthlyLogView({
     () =>
       entries
         .filter((e) => e.scope === 'monthly' && e.dateKey === monthKey)
-        .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt),
+        .sort((a, b) => {
+          const aDone = a.status === 'done' ? 1 : 0;
+          const bDone = b.status === 'done' ? 1 : 0;
+          if (aDone !== bDone) return aDone - bDone;
+          return a.order - b.order || a.createdAt - b.createdAt;
+        }),
     [entries, monthKey]
   );
 
