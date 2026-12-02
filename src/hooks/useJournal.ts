@@ -19,9 +19,10 @@ export interface CreateEntryParams {
 }
 
 export interface CalendarSyncResult {
-  status: 'ok' | 'auth_required' | 'error';
+  status: 'ok' | 'unconfigured' | 'auth_required' | 'error';
   createdCount: number;
   updatedCount: number;
+  pushedCount: number;
 }
 
 export function useJournal(enabled = true) {
@@ -85,13 +86,13 @@ export function useJournal(enabled = true) {
   }, []);
 
   /**
-   * Outbound helper: syncs a newly created ○ event entry to Google Calendar if connected.
+   * Outbound helper: syncs a newly created ○ event entry to Google Calendar if configured.
    */
   const pushCreatedEventToCalendar = useCallback(async (entry: JournalEntry) => {
     if (
       entry.type !== 'event' ||
       !isFullDateKey(entry.dateKey) ||
-      !googleCalendarService.hasAccessToken()
+      !googleCalendarService.isConfigured()
     ) {
       return;
     }
@@ -104,7 +105,6 @@ export function useJournal(enabled = true) {
       });
     } catch (err) {
       if (err instanceof CalendarAuthError) {
-        // Service automatically marks status as 'expired' -> header shows [캘린더 재연결]
         return;
       }
       console.error('Google Calendar createEvent failed:', err);
@@ -297,11 +297,11 @@ export function useJournal(enabled = true) {
           status: effectiveType === 'task' ? entry.status : 'open',
         });
 
-        // Outbound Google Calendar PATCH (or POST if previously unsynced) for ○ events
+        // Outbound Google Calendar update (or create if previously unsynced) for ○ events
         if (
           effectiveType === 'event' &&
           isFullDateKey(entry.dateKey) &&
-          googleCalendarService.hasAccessToken()
+          googleCalendarService.isConfigured()
         ) {
           const updatedEntry: JournalEntry = {
             ...entry,
@@ -473,7 +473,7 @@ export function useJournal(enabled = true) {
         target &&
         target.type === 'event' &&
         target.googleEventId &&
-        googleCalendarService.hasAccessToken()
+        googleCalendarService.isConfigured()
       ) {
         try {
           await googleCalendarService.deleteEvent(target.googleEventId);
@@ -510,32 +510,46 @@ export function useJournal(enabled = true) {
   );
 
   /**
-   * Inbound: Fetch Google Calendar events (±2 months) and merge into Firestore
-   * deduplicating by googleEventId and updating only when googleUpdatedAt is newer.
+   * Bidirectional Sync:
+   * 1) Push any local ○ events missing googleEventId via Apps Script `create`.
+   * 2) Fetch Google Calendar events (±2 months) via `list` and merge into Firestore
+   *    deduplicating by googleEventId and updating only when googleUpdatedAt is newer.
    */
   const syncFromGoogleCalendar = useCallback(async (): Promise<CalendarSyncResult> => {
     if (!enabled || calendarSyncInFlightRef.current) {
-      return { status: 'ok', createdCount: 0, updatedCount: 0 };
+      return { status: 'ok', createdCount: 0, updatedCount: 0, pushedCount: 0 };
     }
 
-    if (!googleCalendarService.hasAccessToken()) {
-      return { status: 'auth_required', createdCount: 0, updatedCount: 0 };
+    if (!googleCalendarService.isConfigured()) {
+      return {
+        status: 'unconfigured',
+        createdCount: 0,
+        updatedCount: 0,
+        pushedCount: 0,
+      };
     }
 
     calendarSyncInFlightRef.current = true;
     setIsCalendarSyncing(true);
 
     try {
-      const remoteEvents = await googleCalendarService.listRecentEvents();
       const currentEntries = entriesRef.current;
 
       const byGoogleId = new Map<string, JournalEntry>();
       const maxOrderByDateKey = new Map<string, number>();
+      const unsyncedLocalEvents: JournalEntry[] = [];
 
       for (const item of currentEntries) {
         if (item.googleEventId) {
           byGoogleId.set(item.googleEventId, item);
+        } else if (
+          item.type === 'event' &&
+          isFullDateKey(item.dateKey) &&
+          item.status === 'open'
+        ) {
+          unsyncedLocalEvents.push(item);
         }
+
         if (item.scope === 'daily') {
           const prev = maxOrderByDateKey.get(item.dateKey) ?? -1;
           if (item.order > prev) {
@@ -543,6 +557,25 @@ export function useJournal(enabled = true) {
           }
         }
       }
+
+      let pushedCount = 0;
+
+      // Push existing local events that don't have googleEventId yet
+      for (const localEvent of unsyncedLocalEvents) {
+        const result = await googleCalendarService.createEvent(localEvent);
+        await journalRepository.updateEntry(localEvent.id, {
+          googleEventId: result.googleEventId,
+          googleUpdatedAt: result.googleUpdatedAt,
+        });
+        byGoogleId.set(result.googleEventId, {
+          ...localEvent,
+          googleEventId: result.googleEventId,
+          googleUpdatedAt: result.googleUpdatedAt,
+        });
+        pushedCount += 1;
+      }
+
+      const remoteEvents = await googleCalendarService.listRecentEvents();
 
       let createdCount = 0;
       let updatedCount = 0;
@@ -562,6 +595,8 @@ export function useJournal(enabled = true) {
             type: 'event',
             status: 'open',
             content: remote.content,
+            priority: false,
+            indent: 0,
             eventTime: remote.eventTime,
             order: nextOrder,
             migratedToId: null,
@@ -607,14 +642,25 @@ export function useJournal(enabled = true) {
       }
 
       setLastCalendarSyncedTime(format(new Date(), 'HH:mm'));
-      return { status: 'ok', createdCount, updatedCount };
+      return { status: 'ok', createdCount, updatedCount, pushedCount };
     } catch (err) {
       if (err instanceof CalendarAuthError) {
-        return { status: 'auth_required', createdCount: 0, updatedCount: 0 };
+        setSyncError('구글 캘린더 인증에 실패했습니다. 다시 로그인해 주세요.');
+        return {
+          status: 'auth_required',
+          createdCount: 0,
+          updatedCount: 0,
+          pushedCount: 0,
+        };
       }
       console.error('Google Calendar inbound sync failed:', err);
       setSyncError('구글 캘린더 동기화 중 오류가 발생했습니다.');
-      return { status: 'error', createdCount: 0, updatedCount: 0 };
+      return {
+        status: 'error',
+        createdCount: 0,
+        updatedCount: 0,
+        pushedCount: 0,
+      };
     } finally {
       calendarSyncInFlightRef.current = false;
       setIsCalendarSyncing(false);

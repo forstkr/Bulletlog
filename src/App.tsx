@@ -13,6 +13,7 @@ import { IndexView } from './components/views/IndexView';
 import { MonthlyLogView } from './components/views/MonthlyLogView';
 import { useAuth } from './hooks/useAuth';
 import { useJournal } from './hooks/useJournal';
+import { googleCalendarService } from './services/googleCalendar';
 import type {
   ActiveView,
   BulletType,
@@ -32,14 +33,12 @@ export default function App() {
     user,
     error: authError,
     isSigningIn,
-    calendarStatus,
-    isReconnectingCalendar,
     signInWithGoogle,
-    reconnectCalendar,
     signOutUser,
   } = useAuth();
 
   const isAuthenticated = authStatus === 'authenticated';
+  const isCalendarConfigured = googleCalendarService.isConfigured();
 
   const {
     entries,
@@ -109,9 +108,9 @@ export default function App() {
     };
   }, []);
 
-  // Auto-run inbound Google Calendar sync once Firestore entries finish loading and token is ready
+  // Auto-run bidirectional Google Calendar sync once Firestore entries finish loading
   useEffect(() => {
-    if (!isAuthenticated || calendarStatus !== 'connected') {
+    if (!isAuthenticated || !isCalendarConfigured) {
       hasAutoSyncedRef.current = false;
       return;
     }
@@ -122,8 +121,8 @@ export default function App() {
     void syncFromGoogleCalendar();
   }, [
     isAuthenticated,
+    isCalendarConfigured,
     isEntriesLoading,
-    calendarStatus,
     syncFromGoogleCalendar,
   ]);
 
@@ -146,14 +145,9 @@ export default function App() {
 
   const handleManualCalendarSync = useCallback(async () => {
     const result = await syncFromGoogleCalendar();
-    if (result.status === 'auth_required') {
-      showToast({
-        message: '캘린더 인증이 필요합니다. 상단의 [캘린더 재연결]을 눌러 주세요.',
-      });
-      return;
-    }
     if (result.status === 'ok') {
       const changes: string[] = [];
+      if (result.pushedCount > 0) changes.push(`캘린더 등록 ${result.pushedCount}건`);
       if (result.createdCount > 0) changes.push(`새 일정 ${result.createdCount}건`);
       if (result.updatedCount > 0) changes.push(`업데이트 ${result.updatedCount}건`);
       showToast({
@@ -164,22 +158,6 @@ export default function App() {
       });
     }
   }, [syncFromGoogleCalendar, showToast]);
-
-  const handleReconnectCalendar = useCallback(async () => {
-    const connected = await reconnectCalendar();
-    if (!connected) return;
-    hasAutoSyncedRef.current = true;
-    const result = await syncFromGoogleCalendar();
-    if (result.status === 'ok') {
-      const total = result.createdCount + result.updatedCount;
-      showToast({
-        message:
-          total > 0
-            ? `캘린더 연결 및 동기화 완료 (${total}건 반영)`
-            : '구글 캘린더가 연결되었습니다.',
-      });
-    }
-  }, [reconnectCalendar, syncFromGoogleCalendar, showToast]);
 
   const handleNavigate = useCallback((target: NavigationTarget) => {
     setActiveView(target.view);
@@ -408,14 +386,12 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 min-w-0 pb-24 md:pb-12">
-        {/* Compact Calendar Sync / Reconnect Header Bar */}
+        {/* Compact Calendar Sync Header Bar */}
         <CalendarSyncBar
-          calendarStatus={calendarStatus}
+          isCalendarConfigured={isCalendarConfigured}
           isSyncing={isCalendarSyncing}
-          isReconnecting={isReconnectingCalendar}
           lastSyncedTime={lastCalendarSyncedTime}
           onSync={handleManualCalendarSync}
-          onReconnect={handleReconnectCalendar}
           onOpenGuide={() => setGuideModalOpen(true)}
         />
 

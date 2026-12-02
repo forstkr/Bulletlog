@@ -1,9 +1,7 @@
 import {
-  GoogleAuthProvider,
   type User,
   browserLocalPersistence,
   onAuthStateChanged,
-  reauthenticateWithPopup,
   setPersistence,
   signInWithPopup,
   signOut,
@@ -16,10 +14,6 @@ import {
   isFirebaseConfigured,
   testFirestoreConnection,
 } from '../config/firebase';
-import {
-  type CalendarConnectionStatus,
-  googleCalendarService,
-} from '../services/googleCalendar';
 
 export type AuthStatus =
   | 'loading'
@@ -35,15 +29,6 @@ export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const [isReconnectingCalendar, setIsReconnectingCalendar] = useState(false);
-  const [calendarStatus, setCalendarStatus] =
-    useState<CalendarConnectionStatus>(() => googleCalendarService.getStatus());
-
-  useEffect(() => {
-    return googleCalendarService.subscribeStatus((next) => {
-      setCalendarStatus(next);
-    });
-  }, []);
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
@@ -54,7 +39,6 @@ export function useAuth() {
     const firebaseAuth = auth;
     const unsubscribe = onAuthStateChanged(firebaseAuth, async (firebaseUser) => {
       if (!firebaseUser) {
-        googleCalendarService.clearAccessToken();
         setUser(null);
         setStatus((prev) =>
           prev === 'unauthorized' ? 'unauthorized' : 'unauthenticated'
@@ -63,7 +47,6 @@ export function useAuth() {
       }
 
       if (!isEmailAllowed(firebaseUser.email)) {
-        googleCalendarService.clearAccessToken();
         setError(
           '허용되지 않은 Google 계정입니다. 등록된 개인 계정으로 로그인해 주세요.'
         );
@@ -100,7 +83,6 @@ export function useAuth() {
       const result = await signInWithPopup(auth, googleProvider);
 
       if (!isEmailAllowed(result.user.email)) {
-        googleCalendarService.clearAccessToken();
         await signOut(auth);
         setUser(null);
         setStatus('unauthorized');
@@ -109,9 +91,6 @@ export function useAuth() {
         );
         return;
       }
-
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      googleCalendarService.setAccessToken(credential?.accessToken ?? null);
 
       setUser(result.user);
       setStatus('authenticated');
@@ -140,66 +119,9 @@ export function useAuth() {
     }
   }, []);
 
-  /**
-   * Re-issues an in-memory Google Calendar OAuth access token in 1 click
-   * via reauthenticateWithPopup (or signInWithPopup fallback).
-   */
-  const reconnectCalendar = useCallback(async (): Promise<boolean> => {
-    if (!isFirebaseConfigured || !auth) return false;
-
-    setIsReconnectingCalendar(true);
-    try {
-      const currentUser = auth.currentUser;
-      const result = currentUser
-        ? await reauthenticateWithPopup(currentUser, googleProvider)
-        : await signInWithPopup(auth, googleProvider);
-
-      if (!isEmailAllowed(result.user.email)) {
-        googleCalendarService.clearAccessToken();
-        await signOut(auth);
-        setUser(null);
-        setStatus('unauthorized');
-        return false;
-      }
-
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      const token = credential?.accessToken ?? null;
-      googleCalendarService.setAccessToken(token);
-      return Boolean(token);
-    } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-
-      // If reauth failed because account context shifted, fall back once to signInWithPopup
-      if (code === 'auth/user-mismatch' || code === 'auth/requires-recent-login') {
-        try {
-          const fallback = await signInWithPopup(auth, googleProvider);
-          if (!isEmailAllowed(fallback.user.email)) {
-            googleCalendarService.clearAccessToken();
-            await signOut(auth);
-            return false;
-          }
-          const cred = GoogleAuthProvider.credentialFromResult(fallback);
-          const token = cred?.accessToken ?? null;
-          googleCalendarService.setAccessToken(token);
-          return Boolean(token);
-        } catch {
-          return false;
-        }
-      }
-
-      return false;
-    } finally {
-      setIsReconnectingCalendar(false);
-    }
-  }, []);
-
   const signOutUser = useCallback(async () => {
     if (!auth) return;
     setError(null);
-    googleCalendarService.clearAccessToken();
     try {
       await signOut(auth);
       setUser(null);
@@ -214,10 +136,7 @@ export function useAuth() {
     user,
     error,
     isSigningIn,
-    calendarStatus,
-    isReconnectingCalendar,
     signInWithGoogle,
-    reconnectCalendar,
     signOutUser,
   };
 }
