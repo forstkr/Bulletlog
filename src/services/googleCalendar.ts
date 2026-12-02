@@ -1,4 +1,11 @@
-import { addMonths, endOfMonth, startOfMonth, subMonths } from 'date-fns';
+import {
+  addDays,
+  addMonths,
+  endOfMonth,
+  startOfMonth,
+  subDays,
+  subMonths,
+} from 'date-fns';
 import { auth } from '../config/firebase';
 import type { JournalEntry } from '../types/journal';
 
@@ -155,8 +162,14 @@ export class GoogleCalendarService {
     referenceDate = new Date()
   ): Promise<ParsedGoogleCalendarEvent[]> {
     const idToken = await this.getIdToken();
-    const timeMin = startOfMonth(subMonths(referenceDate, 2)).toISOString();
-    const timeMax = endOfMonth(addMonths(referenceDate, 2)).toISOString();
+    const timeMin = subDays(
+      startOfMonth(subMonths(referenceDate, 2)),
+      1
+    ).toISOString();
+    const timeMax = addDays(
+      endOfMonth(addMonths(referenceDate, 2)),
+      1
+    ).toISOString();
 
     const data = await this.postAction<AppsScriptListResponse>({
       idToken,

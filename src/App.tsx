@@ -152,6 +152,7 @@ export default function App() {
       if (result.pushedCount > 0) changes.push(`캘린더 등록 ${result.pushedCount}건`);
       if (result.createdCount > 0) changes.push(`새 일정 ${result.createdCount}건`);
       if (result.updatedCount > 0) changes.push(`업데이트 ${result.updatedCount}건`);
+      if (result.deletedCount > 0) changes.push(`삭제 ${result.deletedCount}건`);
       showToast({
         message:
           changes.length > 0

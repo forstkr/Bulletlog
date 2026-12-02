@@ -1,4 +1,10 @@
-import { format } from 'date-fns';
+import {
+  addMonths,
+  endOfMonth,
+  format,
+  startOfMonth,
+  subMonths,
+} from 'date-fns';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CalendarAuthError,
@@ -23,6 +29,7 @@ export interface CalendarSyncResult {
   createdCount: number;
   updatedCount: number;
   pushedCount: number;
+  deletedCount: number;
 }
 
 function normalizeGoogleEventId(id: string): string {
@@ -556,7 +563,13 @@ export function useJournal(enabled = true) {
       !hasLoadedSnapshotRef.current ||
       calendarSyncInFlightRef.current
     ) {
-      return { status: 'ok', createdCount: 0, updatedCount: 0, pushedCount: 0 };
+      return {
+        status: 'ok',
+        createdCount: 0,
+        updatedCount: 0,
+        pushedCount: 0,
+        deletedCount: 0,
+      };
     }
 
     if (!googleCalendarService.isConfigured()) {
@@ -565,6 +578,7 @@ export function useJournal(enabled = true) {
         createdCount: 0,
         updatedCount: 0,
         pushedCount: 0,
+        deletedCount: 0,
       };
     }
 
@@ -572,7 +586,18 @@ export function useJournal(enabled = true) {
     setIsCalendarSyncing(true);
 
     try {
-      const remoteEvents = await googleCalendarService.listRecentEvents();
+      const syncRefDate = new Date();
+      const remoteEvents = await googleCalendarService.listRecentEvents(
+        syncRefDate
+      );
+      const minSyncDateKey = format(
+        startOfMonth(subMonths(syncRefDate, 2)),
+        'yyyy-MM-dd'
+      );
+      const maxSyncDateKey = format(
+        endOfMonth(addMonths(syncRefDate, 2)),
+        'yyyy-MM-dd'
+      );
       const currentEntries = entriesRef.current;
 
       const remoteIdSet = new Set<string>();
@@ -636,6 +661,8 @@ export function useJournal(enabled = true) {
       let createdCount = 0;
       let updatedCount = 0;
       let pushedCount = 0;
+      let deletedCount = 0;
+      const deletedIds = new Set<string>();
 
       for (const remote of remoteEvents) {
         const normalizedRemoteId = normalizeGoogleEventId(remote.googleEventId);
@@ -734,9 +761,36 @@ export function useJournal(enabled = true) {
         }
       }
 
+      // Inbound deletion: remove local linked daily open ○ events within ±2 months that were deleted on Google Calendar
+      for (const item of currentEntries) {
+        if (
+          item.type === 'event' &&
+          item.scope === 'daily' &&
+          isFullDateKey(item.dateKey) &&
+          item.status === 'open' &&
+          Boolean(item.googleEventId && item.googleEventId.trim()) &&
+          !linkedLocalIds.has(item.id) &&
+          !pushingEventIdsRef.current.has(item.id) &&
+          item.dateKey >= minSyncDateKey &&
+          item.dateKey <= maxSyncDateKey &&
+          !remoteIdSet.has(normalizeGoogleEventId(item.googleEventId!))
+        ) {
+          await journalRepository.deleteEntry(item.id);
+          deletedIds.add(item.id);
+          deletedCount += 1;
+        }
+      }
+
+      if (deletedIds.size > 0) {
+        entriesRef.current = entriesRef.current.filter(
+          (item) => !deletedIds.has(item.id)
+        );
+      }
+
       // Push remaining local ○ events that still have no googleEventId
       for (const item of currentEntries) {
         if (
+          !deletedIds.has(item.id) &&
           item.type === 'event' &&
           isFullDateKey(item.dateKey) &&
           item.status === 'open' &&
@@ -759,7 +813,13 @@ export function useJournal(enabled = true) {
       }
 
       setLastCalendarSyncedTime(format(new Date(), 'HH:mm'));
-      return { status: 'ok', createdCount, updatedCount, pushedCount };
+      return {
+        status: 'ok',
+        createdCount,
+        updatedCount,
+        pushedCount,
+        deletedCount,
+      };
     } catch (err) {
       if (err instanceof CalendarAuthError) {
         setSyncError('구글 캘린더 인증에 실패했습니다. 다시 로그인해 주세요.');
@@ -768,6 +828,7 @@ export function useJournal(enabled = true) {
           createdCount: 0,
           updatedCount: 0,
           pushedCount: 0,
+          deletedCount: 0,
         };
       }
       console.error('Google Calendar inbound sync failed:', err);
@@ -777,6 +838,7 @@ export function useJournal(enabled = true) {
         createdCount: 0,
         updatedCount: 0,
         pushedCount: 0,
+        deletedCount: 0,
       };
     } finally {
       calendarSyncInFlightRef.current = false;
