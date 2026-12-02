@@ -179,7 +179,7 @@ export function DailyLogView({
               {formatDailyWeekday(dateKey)}
             </span>
             {isToday && (
-              <span className="text-xs font-medium text-zinc-500">· 오늘</span>
+              <span className="text-xs font-medium text-zinc-500">오늘</span>
             )}
             <CalendarIcon className="w-4 h-4 text-zinc-300 group-hover:text-zinc-600 transition-colors self-center ml-0.5" />
           </button>
@@ -195,12 +195,9 @@ export function DailyLogView({
         </div>
 
         {dayEntries.length > 0 && (
-          <div className="mt-2 text-xs text-zinc-400 tabular-nums">
-            전체 {dayEntries.length}건
-            <span aria-hidden="true" className="mx-1.5">
-              ·
-            </span>
-            미완료 할 일 {openTaskCount}건
+          <div className="mt-2 flex items-center gap-2.5 text-xs text-zinc-400 tabular-nums">
+            <span>전체 {dayEntries.length}건</span>
+            <span>미완료 할 일 {openTaskCount}건</span>
           </div>
         )}
       </header>

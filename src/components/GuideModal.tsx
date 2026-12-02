@@ -118,28 +118,32 @@ const FOUR_LOGS = [
   {
     step: '01',
     title: '데일리 로그',
-    subtitle: 'Daily Log · 매일 쓰는 메인 공간',
+    englishTitle: 'Daily Log',
+    subtitle: '매일 쓰는 메인 공간',
     description:
       "아침부터 밤까지 떠오르는 할 일(•), 일정(○), 생각(-)을 순서 상관없이 바로바로 쏟아내는 곳입니다. 미래 날짜를 미리 채워두지 않고 매일 '오늘' 분량만 기록하며, 오늘 화면 상단의 '이전 미완료 할 일' 배너로 어제 못 끝낸 일을 한 번에 검토할 수 있습니다.",
   },
   {
     step: '02',
     title: '먼슬리 로그',
-    subtitle: 'Monthly Log · 한 달의 조감도',
+    englishTitle: 'Monthly Log',
+    subtitle: '한 달의 조감도',
     description:
       '매달 1일에 이번 달의 큰 그림을 잡는 곳입니다. 왼쪽은 그달의 주요 일정 타임라인(○), 오른쪽은 "이번 달 안에 꼭 끝낼 할 일(•)" 목록으로 활용하며, 우측 상단 \'월말 정리\' 버튼으로 그달 전체 미완료 할 일을 한 화면에서 마이그레이션할 수 있습니다.',
   },
   {
     step: '03',
     title: '퓨처 로그',
-    subtitle: 'Future Log · 미래 보관함',
+    englishTitle: 'Future Log',
+    subtitle: '미래 보관함',
     description:
       '다음 달 이후의 약속이나 언젠가 해야 할 일(예: 3개월 뒤 건강검진, 자동차 검사, 기념일)을 월별로 넣어두고 마음 편히 잊어버려도 되는 창고입니다. 해당 월이 오면 먼슬리 로그로 옮겨옵니다.',
   },
   {
     step: '04',
     title: '인덱스',
-    subtitle: 'Index · 전체 목차 & 지도',
+    englishTitle: 'Index',
+    subtitle: '전체 목차 & 지도',
     description:
       '과거 기록을 찾아보거나, 미완료 할 일(•)이 남아 있는 달을 한눈에 확인하고 빠르게 점프할 때 사용합니다.',
   },
@@ -216,8 +220,9 @@ export function GuideModal({ isOpen, onClose }: GuideModalProps) {
               >
                 오리지널 불렛저널 사용법
               </h2>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                라이더 캐롤 방식 · Bulletlog 핵심 가이드
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-zinc-500">
+                <span>라이더 캐롤 방식</span>
+                <span className="text-zinc-400">Bulletlog 핵심 가이드</span>
               </p>
             </div>
             <button
@@ -446,8 +451,9 @@ export function GuideModal({ isOpen, onClose }: GuideModalProps) {
                       <h3 className="text-sm sm:text-[15px] font-semibold text-zinc-900">
                         {log.title}
                       </h3>
-                      <span className="text-xs text-zinc-400">
-                        {log.subtitle}
+                      <span className="flex items-baseline gap-2 text-xs text-zinc-400">
+                        <span>{log.englishTitle}</span>
+                        <span>{log.subtitle}</span>
                       </span>
                     </div>
                     <p className="mt-2 text-xs sm:text-sm leading-relaxed text-zinc-600">

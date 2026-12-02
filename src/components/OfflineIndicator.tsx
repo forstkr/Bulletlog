@@ -28,7 +28,8 @@ export function OfflineIndicator() {
       className="fixed top-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 shadow-md shadow-zinc-900/5 whitespace-nowrap"
     >
       <WifiOff className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-      <span>오프라인 상태 · 연결 복구 시 자동 동기화됩니다</span>
+      <span>오프라인 상태</span>
+      <span className="text-zinc-500 font-normal">연결 복구 시 자동 동기화됩니다</span>
     </div>
   );
 }

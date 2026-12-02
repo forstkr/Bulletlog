@@ -219,9 +219,10 @@ export function MonthlyLogView({
               이번 달
             </button>
           )}
-          <span className="hidden lg:inline tabular-nums">
-            일정 {totalMonthEventsCount} · 월간 미완료 {openMonthlyTasksCount}
-          </span>
+          <div className="hidden lg:flex items-center gap-2.5 tabular-nums">
+            <span>일정 {totalMonthEventsCount}</span>
+            <span>월간 미완료 {openMonthlyTasksCount}</span>
+          </div>
           <button
             type="button"
             onClick={() => setMigrationModalOpen(true)}

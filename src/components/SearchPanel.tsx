@@ -322,9 +322,8 @@ export function SearchPanel({
                       {renderHighlightedText(entry.content, query)}
                     </span>
                   </div>
-                  <div className="mt-1 flex items-center gap-1.5 text-xs text-zinc-400 tabular-nums">
+                  <div className="mt-1 flex items-center gap-2 text-xs text-zinc-400 tabular-nums">
                     <span>{getScopeLabel(entry.scope)}</span>
-                    <span aria-hidden="true">·</span>
                     <span>{formatEntryDateLabel(entry)}</span>
                   </div>
                 </div>

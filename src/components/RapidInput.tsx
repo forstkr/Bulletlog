@@ -265,26 +265,17 @@ export function RapidInput({
           <span>
             <code className="font-mono text-zinc-500">. </code>할 일
           </span>
-          <span aria-hidden="true">·</span>
           <span>
             <code className="font-mono text-zinc-500">* </code>중요 할 일
           </span>
-          <span aria-hidden="true">·</span>
           <span>
             <code className="font-mono text-zinc-500">o </code>일정 (예: 14:30 치과)
           </span>
-          <span aria-hidden="true">·</span>
           <span>
             <code className="font-mono text-zinc-500">- </code>메모
           </span>
-          <span aria-hidden="true" className="hidden md:inline">
-            ·
-          </span>
           <span className="hidden md:inline">
             <code className="font-mono text-zinc-500">Tab</code> 들여쓰기
-          </span>
-          <span aria-hidden="true" className="hidden md:inline">
-            ·
           </span>
           <span className="hidden md:inline">Enter로 연속 입력</span>
         </div>

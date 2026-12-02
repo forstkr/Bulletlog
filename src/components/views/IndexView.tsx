@@ -271,7 +271,7 @@ export function IndexView({
         <section>
           <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
             <h2 className="text-sm font-semibold text-zinc-900">
-              연도 · 월별 로그
+              연도 월별 로그
             </h2>
             <span className="text-xs text-zinc-400">미완료 • 개수</span>
           </div>

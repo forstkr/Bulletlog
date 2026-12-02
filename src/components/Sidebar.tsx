@@ -124,8 +124,10 @@ export function Sidebar({
 
         <div className="px-1 text-xs text-zinc-400">
           <div className="tabular-nums">{todayLabel}</div>
-          <div className="mt-1 font-mono text-[11px] text-zinc-400">
-            • 할 일 · ○ 일정 · - 메모
+          <div className="mt-1 flex items-center gap-3 font-mono text-[11px] text-zinc-400">
+            <span>• 할 일</span>
+            <span>○ 일정</span>
+            <span>- 메모</span>
           </div>
         </div>
 
