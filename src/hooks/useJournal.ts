@@ -575,8 +575,16 @@ export function useJournal(enabled = true) {
       const remoteEvents = await googleCalendarService.listRecentEvents();
       const currentEntries = entriesRef.current;
 
+      const remoteIdSet = new Set<string>();
+      for (const remote of remoteEvents) {
+        const trimmed = remote.googleEventId.trim();
+        if (trimmed) {
+          remoteIdSet.add(normalizeGoogleEventId(trimmed));
+        }
+      }
+
       const byGoogleId = new Map<string, JournalEntry>();
-      const unlinkedBySignature = new Map<string, JournalEntry[]>();
+      const staleOrUnlinkedBySignature = new Map<string, JournalEntry[]>();
       const maxOrderByDateKey = new Map<string, number>();
       const linkedLocalIds = new Set<string>();
 
@@ -588,9 +596,20 @@ export function useJournal(enabled = true) {
       };
 
       for (const item of currentEntries) {
-        if (item.googleEventId && item.googleEventId.trim()) {
-          registerGoogleId(item.googleEventId, item);
-        } else if (
+        const trimmedGoogleId = item.googleEventId?.trim() ?? '';
+        const normLocalId = trimmedGoogleId
+          ? normalizeGoogleEventId(trimmedGoogleId)
+          : '';
+
+        if (trimmedGoogleId) {
+          registerGoogleId(trimmedGoogleId, item);
+        }
+
+        const isStaleOrUnlinked =
+          !trimmedGoogleId || !remoteIdSet.has(normLocalId);
+
+        if (
+          isStaleOrUnlinked &&
           item.type === 'event' &&
           isFullDateKey(item.dateKey) &&
           item.status === 'open' &&
@@ -601,9 +620,9 @@ export function useJournal(enabled = true) {
             item.eventTime,
             item.content
           );
-          const list = unlinkedBySignature.get(sig) ?? [];
+          const list = staleOrUnlinkedBySignature.get(sig) ?? [];
           list.push(item);
-          unlinkedBySignature.set(sig, list);
+          staleOrUnlinkedBySignature.set(sig, list);
         }
 
         if (item.scope === 'daily') {
@@ -624,16 +643,16 @@ export function useJournal(enabled = true) {
           byGoogleId.get(remote.googleEventId.trim()) ??
           byGoogleId.get(normalizedRemoteId);
 
-        // Fallback: if an unlinked local event matches exact dateKey + time + title, link it instead of duplicating
+        // Fallback: if an unlinked or stale-ID local event matches exact dateKey + time + title, update its ID instead of duplicating
         if (!existing) {
           const sig = makeEventSignature(
             remote.dateKey,
             remote.eventTime,
             remote.content
           );
-          const candidates = unlinkedBySignature.get(sig);
-          if (candidates && candidates.length > 0) {
-            const matched = candidates.shift()!;
+          const candidates = staleOrUnlinkedBySignature.get(sig);
+          const matched = candidates?.find((c) => !linkedLocalIds.has(c.id));
+          if (matched) {
             linkedLocalIds.add(matched.id);
             await journalRepository.updateEntry(matched.id, {
               googleEventId: remote.googleEventId,

@@ -385,12 +385,13 @@ export default function App() {
     groups.forEach((group) => {
       if (group.length < 2) return;
 
-      // Keep 1 entry: prefer entries with googleEventId, then earliest createdAt
+      // Keep 1 entry: prefer entries with googleEventId, then newest updatedAt / createdAt
       const sorted = [...group].sort((a, b) => {
         const aHasId = Boolean(a.googleEventId && a.googleEventId.trim());
         const bHasId = Boolean(b.googleEventId && b.googleEventId.trim());
         if (aHasId !== bHasId) return aHasId ? -1 : 1;
-        return a.createdAt - b.createdAt;
+        if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+        return b.createdAt - a.createdAt;
       });
 
       toDelete.push(...sorted.slice(1));
