@@ -44,7 +44,11 @@ interface DailyLogViewProps {
   onTogglePriority: (entry: JournalEntry) => Promise<void>;
   onSetIndent: (entry: JournalEntry, indent: 0 | 1) => Promise<void>;
   onToggleCancelled: (entry: JournalEntry) => Promise<void>;
-  onUpdateText: (entry: JournalEntry, rawText: string) => Promise<void>;
+  onUpdateText: (
+    entry: JournalEntry,
+    rawText: string,
+    nextType?: BulletType
+  ) => Promise<void>;
   onMigrate: (
     entry: JournalEntry,
     targetScope: LogScope,
@@ -94,7 +98,10 @@ export function DailyLogView({
     [entries, dateKey]
   );
 
-  const { moveItem, getDragProps } = useListReorder(dayEntries, onReorder);
+  const { activeCount, moveItem, getDragProps } = useListReorder(
+    dayEntries,
+    onReorder
+  );
 
   const datesWithEntries = useMemo(() => {
     const set = new Set<string>();
@@ -235,7 +242,7 @@ export function DailyLogView({
             </p>
           </div>
         ) : (
-          <div className="space-y-0.5">
+          <div className="space-y-0.5" data-reorder-list>
             {dayEntries.map((entry, index) => (
               <EntryRow
                 key={entry.id}
@@ -251,8 +258,10 @@ export function DailyLogView({
                 onSchedule={onSchedule}
                 onDelete={onDelete}
                 onNavigate={onNavigate}
-                canMoveUp={index > 0}
-                canMoveDown={index < dayEntries.length - 1}
+                canMoveUp={entry.status !== 'done' && index > 0}
+                canMoveDown={
+                  entry.status !== 'done' && index < activeCount - 1
+                }
                 onMoveUp={() => moveItem(index, 'up')}
                 onMoveDown={() => moveItem(index, 'down')}
                 dragProps={getDragProps(entry)}

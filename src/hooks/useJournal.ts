@@ -442,17 +442,61 @@ export function useJournal(enabled = true) {
 
       if (!content) return;
 
+      const wasEvent = entry.type === 'event';
+      const isNowEvent = effectiveType === 'event';
+      const changedFromEvent = wasEvent && !isNowEvent;
+      const changedToTask = entry.type !== 'task' && effectiveType === 'task';
+
+      const nextStatus =
+        effectiveType === 'task'
+          ? changedToTask
+            ? 'open'
+            : entry.status
+          : 'open';
+
       try {
         await journalRepository.updateEntry(entry.id, {
           type: effectiveType,
           content,
-          eventTime,
-          status: effectiveType === 'task' ? entry.status : 'open',
+          eventTime: isNowEvent ? eventTime : null,
+          status: nextStatus,
+          ...(changedToTask || !isNowEvent ? { migratedToId: null } : {}),
+          ...(changedFromEvent
+            ? { googleEventId: null, googleUpdatedAt: null }
+            : {}),
         });
 
-        // Outbound Google Calendar update (or create if previously unsynced) for ○ events
+        // If changed from ○ event -> task/note, remove Google Calendar event (unless shared by a duplicate)
         if (
-          effectiveType === 'event' &&
+          changedFromEvent &&
+          entry.googleEventId &&
+          googleCalendarService.isConfigured()
+        ) {
+          const targetNormId = normalizeGoogleEventId(entry.googleEventId);
+          const hasRemainingDuplicate = entriesRef.current.some(
+            (item) =>
+              item.id !== entry.id &&
+              item.googleEventId &&
+              normalizeGoogleEventId(item.googleEventId) === targetNormId
+          );
+
+          if (!hasRemainingDuplicate) {
+            try {
+              await googleCalendarService.deleteEvent(entry.googleEventId);
+            } catch (calErr) {
+              if (calErr instanceof CalendarAuthError) return;
+              console.error('Google Calendar deleteEvent failed:', calErr);
+              setSyncError(
+                '수정은 저장되었지만 구글 캘린더 일정 삭제에 실패했습니다.'
+              );
+            }
+          }
+          return;
+        }
+
+        // Outbound Google Calendar update (or create if newly changed to event / previously unsynced)
+        if (
+          isNowEvent &&
           isFullDateKey(entry.dateKey) &&
           googleCalendarService.isConfigured()
         ) {
@@ -463,6 +507,7 @@ export function useJournal(enabled = true) {
             eventTime,
           };
 
+          pushingEventIdsRef.current.add(entry.id);
           try {
             const calResult = entry.googleEventId
               ? await googleCalendarService.updateEvent(updatedEntry)
@@ -476,6 +521,8 @@ export function useJournal(enabled = true) {
             if (calErr instanceof CalendarAuthError) return;
             console.error('Google Calendar updateEvent failed:', calErr);
             setSyncError('수정은 저장되었지만 구글 캘린더 반영에 실패했습니다.');
+          } finally {
+            pushingEventIdsRef.current.delete(entry.id);
           }
         }
       } catch {

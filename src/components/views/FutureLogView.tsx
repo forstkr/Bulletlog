@@ -30,7 +30,11 @@ interface FutureLogViewProps {
   onTogglePriority: (entry: JournalEntry) => Promise<void>;
   onSetIndent: (entry: JournalEntry, indent: 0 | 1) => Promise<void>;
   onToggleCancelled: (entry: JournalEntry) => Promise<void>;
-  onUpdateText: (entry: JournalEntry, rawText: string) => Promise<void>;
+  onUpdateText: (
+    entry: JournalEntry,
+    rawText: string,
+    nextType?: BulletType
+  ) => Promise<void>;
   onMigrate: (
     entry: JournalEntry,
     targetScope: LogScope,

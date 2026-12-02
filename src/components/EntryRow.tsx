@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  GripVertical,
   IndentDecrease,
   IndentIncrease,
   MoreHorizontal,
@@ -15,7 +16,12 @@ import {
 } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import type { EntryDragProps } from '../hooks/useListReorder';
-import type { JournalEntry, LogScope, NavigationTarget } from '../types/journal';
+import type {
+  BulletType,
+  JournalEntry,
+  LogScope,
+  NavigationTarget,
+} from '../types/journal';
 import {
   formatDailyCompact,
   formatMonthHeading,
@@ -35,7 +41,11 @@ interface EntryRowProps {
   onTogglePriority: (entry: JournalEntry) => void | Promise<void>;
   onSetIndent: (entry: JournalEntry, indent: 0 | 1) => void | Promise<void>;
   onToggleCancelled: (entry: JournalEntry) => void | Promise<void>;
-  onUpdateText: (entry: JournalEntry, rawText: string) => void | Promise<void>;
+  onUpdateText: (
+    entry: JournalEntry,
+    rawText: string,
+    nextType?: BulletType
+  ) => void | Promise<void>;
   onMigrate: (
     entry: JournalEntry,
     targetScope: LogScope,
@@ -53,6 +63,16 @@ interface EntryRowProps {
 }
 
 type ActivePanel = 'none' | 'migrate' | 'schedule';
+
+const EDIT_TYPE_OPTIONS: Array<{
+  type: BulletType;
+  symbol: string;
+  label: string;
+}> = [
+  { type: 'task', symbol: '•', label: '할 일' },
+  { type: 'event', symbol: '○', label: '일정' },
+  { type: 'note', symbol: '-', label: '메모' },
+];
 
 export function EntryRow({
   entry,
@@ -76,6 +96,7 @@ export function EntryRow({
 }: EntryRowProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState('');
+  const [editType, setEditType] = useState<BulletType>(entry.type);
   const [trayOpen, setTrayOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<ActivePanel>('none');
   const isComposingRef = useRef(false);
@@ -119,6 +140,7 @@ export function EntryRow({
         ? `${entry.eventTime} ${entry.content}`
         : entry.content;
     setEditValue(initial);
+    setEditType(entry.type);
     setActivePanel('none');
     setTrayOpen(false);
     setIsEditing(true);
@@ -127,7 +149,7 @@ export function EntryRow({
   const commitEdit = async () => {
     const trimmed = editValue.trim();
     if (trimmed) {
-      await onUpdateText(entry, trimmed);
+      await onUpdateText(entry, trimmed, editType);
     }
     setIsEditing(false);
   };
@@ -243,42 +265,33 @@ export function EntryRow({
         : `${formatMonthHeading(migratedTarget.dateKey)} 퓨처`
     : null;
 
-  const isDraggable =
-    Boolean(dragProps?.draggable) &&
-    !isEditing &&
-    !trayOpen &&
-    activePanel === 'none';
-
   const isMenuActive = trayOpen || activePanel !== 'none';
 
   return (
     <div
       ref={rowRef}
+      data-entry-id={entry.id}
       tabIndex={0}
       onKeyDown={handleRowKeyDown}
-      draggable={isDraggable}
-      onDragStart={isDraggable ? dragProps?.onDragStart : undefined}
-      onDragOver={dragProps?.onDragOver}
-      onDragLeave={dragProps?.onDragLeave}
-      onDrop={dragProps?.onDrop}
-      onDragEnd={dragProps?.onDragEnd}
       className={`group relative rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-300 ${
-        highlighted ? 'bg-zinc-100' : 'hover:bg-zinc-50/90'
-      } ${dragProps?.isDragging ? 'opacity-40' : ''} ${
-        isDraggable ? 'md:cursor-grab md:active:cursor-grabbing' : ''
+        dragProps?.isDragging
+          ? 'bg-zinc-100/90 opacity-50 ring-1 ring-zinc-300'
+          : highlighted
+            ? 'bg-zinc-100'
+            : 'hover:bg-zinc-50/90'
       }`}
     >
-      {/* Thin horizontal drop guideline for desktop HTML5 drag-and-drop */}
+      {/* Thin horizontal drop guideline for pointer drag reordering */}
       {dragProps?.dropPosition === 'before' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute left-1.5 right-1.5 -top-[1px] h-0.5 rounded-full bg-zinc-900 z-10"
+          className="pointer-events-none absolute left-1.5 right-1.5 -top-[1px] h-0.5 rounded-full bg-blue-600 z-10"
         />
       )}
       {dragProps?.dropPosition === 'after' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute left-1.5 right-1.5 -bottom-[1px] h-0.5 rounded-full bg-zinc-900 z-10"
+          className="pointer-events-none absolute left-1.5 right-1.5 -bottom-[1px] h-0.5 rounded-full bg-blue-600 z-10"
         />
       )}
 
@@ -290,45 +303,82 @@ export function EntryRow({
           }`}
         >
           <BulletGlyph
-            type={entry.type}
-            status={entry.status}
-            interactive={entry.type === 'task'}
+            type={isEditing ? editType : entry.type}
+            status={
+              isEditing && editType !== entry.type ? 'open' : entry.status
+            }
+            interactive={entry.type === 'task' && !isEditing}
             onClick={() => void onToggleTask(entry)}
           />
 
           <div className="flex-1 min-w-0">
             {isEditing ? (
-              <div className="flex items-center gap-1.5 -my-1">
-                <input
-                  ref={editInputRef}
-                  type="text"
-                  value={editValue}
-                  onChange={(e) => setEditValue(e.target.value)}
-                  onKeyDown={handleEditKeyDown}
-                  onCompositionStart={() => {
-                    isComposingRef.current = true;
-                  }}
-                  onCompositionEnd={() => {
-                    isComposingRef.current = false;
-                  }}
-                  className="flex-1 min-w-0 rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-[15px] leading-6 text-zinc-900 focus:border-zinc-500 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => void commitEdit()}
-                  aria-label="수정 저장"
-                  className="flex items-center justify-center w-10 h-10 md:w-8 md:h-8 shrink-0 rounded-md bg-zinc-900 text-white hover:bg-zinc-800 transition-colors"
+              <div className="space-y-1.5 -my-1">
+                <div
+                  role="group"
+                  aria-label="항목 유형 선택"
+                  className="flex flex-wrap items-center gap-1"
                 >
-                  <Check className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={cancelEdit}
-                  aria-label="수정 취소"
-                  className="flex items-center justify-center w-10 h-10 md:w-8 md:h-8 shrink-0 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-100 transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                  {EDIT_TYPE_OPTIONS.map((opt) => {
+                    const active = editType === opt.type;
+                    return (
+                      <button
+                        key={opt.type}
+                        type="button"
+                        onClick={() => {
+                          setEditType(opt.type);
+                          editInputRef.current?.focus();
+                        }}
+                        aria-pressed={active}
+                        className={`inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'
+                        }`}
+                      >
+                        <span className="font-mono text-[13px] leading-none">
+                          {opt.symbol}
+                        </span>
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={editInputRef}
+                    type="text"
+                    value={editValue}
+                    onChange={(e) => setEditValue(e.target.value)}
+                    onKeyDown={handleEditKeyDown}
+                    onCompositionStart={() => {
+                      isComposingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      isComposingRef.current = false;
+                    }}
+                    placeholder={
+                      editType === 'event' ? '예: 14:30 회의' : undefined
+                    }
+                    className="flex-1 min-w-0 rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-[15px] leading-6 text-zinc-900 focus:border-zinc-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void commitEdit()}
+                    aria-label="수정 저장"
+                    className="flex items-center justify-center w-10 h-10 md:w-8 md:h-8 shrink-0 rounded-md bg-zinc-900 text-white hover:bg-zinc-800 transition-colors"
+                  >
+                    <Check className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cancelEdit}
+                    aria-label="수정 취소"
+                    className="flex items-center justify-center w-10 h-10 md:w-8 md:h-8 shrink-0 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-100 transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ) : (
               <div
@@ -388,9 +438,29 @@ export function EntryRow({
             )}
           </div>
 
-          {/* Unified minimal ⋯ trigger button (desktop & mobile) */}
+          {/* Drag handle (non-done only) & minimal ⋯ trigger button */}
           {!isEditing && (
             <div className="flex items-center h-6 shrink-0">
+              {dragProps && entry.status !== 'done' && (
+                <button
+                  type="button"
+                  onPointerDown={dragProps.onHandlePointerDown}
+                  disabled={!dragProps.canDrag}
+                  aria-label="순서 변경 드래그"
+                  title={
+                    dragProps.canDrag
+                      ? '드래그하여 순서 변경'
+                      : '미완료 항목이 2개 이상일 때 순서 변경 가능'
+                  }
+                  className={`touch-none select-none flex items-center justify-center w-8 h-10 -my-2 md:w-7 md:h-8 md:-my-1 rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 ${
+                    dragProps.canDrag
+                      ? 'text-zinc-300 active:bg-zinc-100 active:text-zinc-800 cursor-grab active:cursor-grabbing md:opacity-25 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:hover:bg-zinc-100 md:hover:text-zinc-700'
+                      : 'text-zinc-200 opacity-40 cursor-default'
+                  }`}
+                >
+                  <GripVertical className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
