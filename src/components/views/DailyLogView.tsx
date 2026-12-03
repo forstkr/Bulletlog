@@ -22,6 +22,7 @@ import {
   isTodayKey,
   toMonthKey,
 } from '../../utils/date';
+import { sortEntriesByBlock } from '../../utils/entryBlocks';
 import { EntryRow } from '../EntryRow';
 import { MiniDatePicker } from '../MiniDatePicker';
 import { MorningReviewBanner } from '../MorningReviewBanner';
@@ -85,20 +86,17 @@ export function DailyLogView({
 }: DailyLogViewProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const dayEntries = useMemo(
+  const sortedDay = useMemo(
     () =>
-      entries
-        .filter((e) => e.scope === 'daily' && e.dateKey === dateKey)
-        .sort((a, b) => {
-          const aDone = a.status === 'done' ? 1 : 0;
-          const bDone = b.status === 'done' ? 1 : 0;
-          if (aDone !== bDone) return aDone - bDone;
-          return a.order - b.order || a.createdAt - b.createdAt;
-        }),
+      sortEntriesByBlock(
+        entries.filter((e) => e.scope === 'daily' && e.dateKey === dateKey)
+      ),
     [entries, dateKey]
   );
 
-  const { activeCount, moveItem, getDragProps } = useListReorder(
+  const dayEntries = sortedDay.entries;
+
+  const { canMoveEntry, moveEntry, getDragProps } = useListReorder(
     dayEntries,
     onReorder
   );
@@ -240,12 +238,13 @@ export function DailyLogView({
           </div>
         ) : (
           <div className="space-y-0.5" data-reorder-list>
-            {dayEntries.map((entry, index) => (
+            {sortedDay.items.map(({ entry, isUnderDoneParent }) => (
               <EntryRow
                 key={entry.id}
                 entry={entry}
                 allEntries={entries}
                 highlighted={highlightId === entry.id}
+                dimmed={isUnderDoneParent}
                 onToggleTask={onToggleTask}
                 onTogglePriority={onTogglePriority}
                 onSetIndent={onSetIndent}
@@ -255,12 +254,10 @@ export function DailyLogView({
                 onSchedule={onSchedule}
                 onDelete={onDelete}
                 onNavigate={onNavigate}
-                canMoveUp={entry.status !== 'done' && index > 0}
-                canMoveDown={
-                  entry.status !== 'done' && index < activeCount - 1
-                }
-                onMoveUp={() => moveItem(index, 'up')}
-                onMoveDown={() => moveItem(index, 'down')}
+                canMoveUp={canMoveEntry(entry, 'up')}
+                canMoveDown={canMoveEntry(entry, 'down')}
+                onMoveUp={() => moveEntry(entry, 'up')}
+                onMoveDown={() => moveEntry(entry, 'down')}
                 dragProps={getDragProps(entry)}
               />
             ))}

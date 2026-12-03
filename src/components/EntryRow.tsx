@@ -55,6 +55,7 @@ interface EntryRowProps {
   onDelete: (entry: JournalEntry) => void | Promise<void>;
   onNavigate?: (target: NavigationTarget) => void;
   compact?: boolean;
+  dimmed?: boolean;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
   onMoveUp?: () => void;
@@ -88,6 +89,7 @@ export function EntryRow({
   onDelete,
   onNavigate,
   compact = false,
+  dimmed = false,
   canMoveUp = false,
   canMoveDown = false,
   onMoveUp,
@@ -296,7 +298,11 @@ export function EntryRow({
       )}
 
       {/* 1-level indent wrapper (pl-7 matches parent BulletGlyph w-7) */}
-      <div className={isIndented ? 'pl-7' : ''}>
+      <div
+        className={`${isIndented ? 'pl-7' : ''} ${
+          dimmed && !isEditing ? 'opacity-55' : ''
+        }`}
+      >
         <div
           className={`flex items-start gap-2 ${
             compact ? 'py-1.5 px-1' : 'py-2 px-1.5'
@@ -438,10 +444,10 @@ export function EntryRow({
             )}
           </div>
 
-          {/* Drag handle (non-done only) & minimal ⋯ trigger button */}
+          {/* Drag handle (active non-done only) & minimal ⋯ trigger button */}
           {!isEditing && (
             <div className="flex items-center h-6 shrink-0">
-              {dragProps && entry.status !== 'done' && (
+              {dragProps?.showHandle && (
                 <button
                   type="button"
                   onPointerDown={dragProps.onHandlePointerDown}
@@ -450,7 +456,7 @@ export function EntryRow({
                   title={
                     dragProps.canDrag
                       ? '드래그하여 순서 변경'
-                      : '미완료 항목이 2개 이상일 때 순서 변경 가능'
+                      : '순서를 바꿀 수 있는 항목이 2개 이상일 때 활성화됩니다'
                   }
                   className={`touch-none select-none flex items-center justify-center w-8 h-10 -my-2 md:w-7 md:h-8 md:-my-1 rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 ${
                     dragProps.canDrag

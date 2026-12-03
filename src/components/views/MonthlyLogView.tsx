@@ -16,6 +16,7 @@ import {
   isCurrentMonthKey,
   toMonthKey,
 } from '../../utils/date';
+import { sortEntriesByBlock } from '../../utils/entryBlocks';
 import { EntryRow } from '../EntryRow';
 import { MonthlyMigrationModal } from '../MonthlyMigrationModal';
 import { RapidInput } from '../RapidInput';
@@ -117,20 +118,17 @@ export function MonthlyLogView({
   );
 
   // Monthly-scoped entries for the right column (tasks, notes, and any monthly items)
-  const monthlyTaskEntries = useMemo(
+  const sortedMonthlyTasks = useMemo(
     () =>
-      entries
-        .filter((e) => e.scope === 'monthly' && e.dateKey === monthKey)
-        .sort((a, b) => {
-          const aDone = a.status === 'done' ? 1 : 0;
-          const bDone = b.status === 'done' ? 1 : 0;
-          if (aDone !== bDone) return aDone - bDone;
-          return a.order - b.order || a.createdAt - b.createdAt;
-        }),
+      sortEntriesByBlock(
+        entries.filter((e) => e.scope === 'monthly' && e.dateKey === monthKey)
+      ),
     [entries, monthKey]
   );
 
-  const { activeCount, moveItem, getDragProps } = useListReorder(
+  const monthlyTaskEntries = sortedMonthlyTasks.entries;
+
+  const { canMoveEntry, moveEntry, getDragProps } = useListReorder(
     monthlyTaskEntries,
     onReorder
   );
@@ -425,12 +423,13 @@ export function MonthlyLogView({
             </div>
           ) : (
             <div className="space-y-0.5" data-reorder-list>
-              {monthlyTaskEntries.map((entry, index) => (
+              {sortedMonthlyTasks.items.map(({ entry, isUnderDoneParent }) => (
                 <EntryRow
                   key={entry.id}
                   entry={entry}
                   allEntries={entries}
                   highlighted={highlightId === entry.id}
+                  dimmed={isUnderDoneParent}
                   onToggleTask={onToggleTask}
                   onTogglePriority={onTogglePriority}
                   onSetIndent={onSetIndent}
@@ -440,12 +439,10 @@ export function MonthlyLogView({
                   onSchedule={onSchedule}
                   onDelete={onDelete}
                   onNavigate={onNavigate}
-                  canMoveUp={entry.status !== 'done' && index > 0}
-                  canMoveDown={
-                    entry.status !== 'done' && index < activeCount - 1
-                  }
-                  onMoveUp={() => moveItem(index, 'up')}
-                  onMoveDown={() => moveItem(index, 'down')}
+                  canMoveUp={canMoveEntry(entry, 'up')}
+                  canMoveDown={canMoveEntry(entry, 'down')}
+                  onMoveUp={() => moveEntry(entry, 'up')}
+                  onMoveDown={() => moveEntry(entry, 'down')}
                   dragProps={getDragProps(entry)}
                 />
               ))}

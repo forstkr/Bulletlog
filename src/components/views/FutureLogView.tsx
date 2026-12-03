@@ -11,6 +11,10 @@ import {
   getCurrentMonthKey,
   getFutureMonthKeys,
 } from '../../utils/date';
+import {
+  type BlockSortedEntry,
+  sortEntriesByBlock,
+} from '../../utils/entryBlocks';
 import { EntryRow } from '../EntryRow';
 import { RapidInput } from '../RapidInput';
 
@@ -74,20 +78,19 @@ export function FutureLogView({
   }, [monthSpan, currentMonthKey, focusMonthKey]);
 
   const entriesByMonth = useMemo(() => {
-    const map = new Map<string, JournalEntry[]>();
+    const grouped = new Map<string, JournalEntry[]>();
     entries
       .filter((e) => e.scope === 'future')
-      .sort((a, b) => {
-        const aDone = a.status === 'done' ? 1 : 0;
-        const bDone = b.status === 'done' ? 1 : 0;
-        if (aDone !== bDone) return aDone - bDone;
-        return a.order - b.order || a.createdAt - b.createdAt;
-      })
       .forEach((entry) => {
-        const list = map.get(entry.dateKey) ?? [];
+        const list = grouped.get(entry.dateKey) ?? [];
         list.push(entry);
-        map.set(entry.dateKey, list);
+        grouped.set(entry.dateKey, list);
       });
+
+    const map = new Map<string, BlockSortedEntry[]>();
+    grouped.forEach((list, monthKey) => {
+      map.set(monthKey, sortEntriesByBlock(list).items);
+    });
     return map;
   }, [entries]);
 
@@ -181,12 +184,13 @@ export function FutureLogView({
                   </p>
                 ) : (
                   <div className="space-y-0.5 mb-3">
-                    {monthEntries.map((entry) => (
+                    {monthEntries.map(({ entry, isUnderDoneParent }) => (
                       <EntryRow
                         key={entry.id}
                         entry={entry}
                         allEntries={entries}
                         highlighted={highlightId === entry.id}
+                        dimmed={isUnderDoneParent}
                         onToggleTask={onToggleTask}
                         onTogglePriority={onTogglePriority}
                         onSetIndent={onSetIndent}

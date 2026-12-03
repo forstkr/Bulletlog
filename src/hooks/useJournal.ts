@@ -13,6 +13,10 @@ import {
 } from '../services/googleCalendar';
 import { journalRepository } from '../services/storage';
 import type { BulletType, JournalEntry, LogScope } from '../types/journal';
+import {
+  compareEntriesByOrder,
+  groupEntriesIntoBlocks,
+} from '../utils/entryBlocks';
 import { generateId, parseEventTimeAndContent } from '../utils/rapidInput';
 
 export interface CreateEntryParams {
@@ -57,85 +61,141 @@ interface InsertOrderPlan {
 
 /**
  * Computes insertion order for a new entry within the same scope + dateKey.
- * - Indented items (indent === 1) append to the end so they stay beneath their parent.
+ * - Indented items (indent === 1) append after the last active block so they
+ *   stay beneath their parent without attaching to a done block at the bottom.
  * - Top-level items (indent === 0) insert at the end of their type zone
- *   (event -> task -> note) among active (status !== 'done') entries,
- *   shifting trailing items' order forward by +1.
+ *   (event -> task -> note) among active blocks (`root.status !== 'done'`),
+ *   always AFTER all `indent === 1` children of the preceding parent block so
+ *   a parent and its children are never split apart.
  */
 function computeInsertOrderPlan(
   existingEntries: JournalEntry[],
   scope: LogScope,
   dateKey: string,
   type: BulletType,
-  indent: 0 | 1
+  indent: 0 | 1,
+  blockSize = 1
 ): InsertOrderPlan {
   const matching = existingEntries
     .filter((item) => item.scope === scope && item.dateKey === dateKey)
-    .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+    .sort(compareEntriesByOrder);
 
   if (matching.length === 0) {
     return { order: 0, shifts: [] };
   }
 
+  const blocks = groupEntriesIntoBlocks(matching);
+  const activeBlocks = blocks.filter((b) => b.root.status !== 'done');
+
+  if (activeBlocks.length === 0) {
+    const maxOrder = Math.max(...matching.map((item) => item.order));
+    return { order: maxOrder + 1, shifts: [] };
+  }
+
+  let insertMatchingIdx = matching.length;
+
   if (indent === 1) {
+    const lastActiveBlock = activeBlocks[activeBlocks.length - 1];
+    const lastEntry =
+      lastActiveBlock.children.length > 0
+        ? lastActiveBlock.children[lastActiveBlock.children.length - 1]
+        : lastActiveBlock.root;
+    const idx = matching.findIndex((item) => item.id === lastEntry.id);
+    insertMatchingIdx = idx === -1 ? matching.length : idx + 1;
+  } else {
+    const targetRank = BULLET_TYPE_ORDER[type];
+    let anchorBlockIdx = -1;
+
+    for (let i = 0; i < activeBlocks.length; i += 1) {
+      if (BULLET_TYPE_ORDER[activeBlocks[i].root.type] <= targetRank) {
+        anchorBlockIdx = i;
+      }
+    }
+
+    if (anchorBlockIdx === -1) {
+      const firstActiveIdx = matching.findIndex(
+        (item) => item.id === activeBlocks[0].root.id
+      );
+      insertMatchingIdx = firstActiveIdx === -1 ? 0 : firstActiveIdx;
+    } else {
+      const anchorBlock = activeBlocks[anchorBlockIdx];
+      const anchorLast =
+        anchorBlock.children.length > 0
+          ? anchorBlock.children[anchorBlock.children.length - 1]
+          : anchorBlock.root;
+      const idx = matching.findIndex((item) => item.id === anchorLast.id);
+      insertMatchingIdx = idx === -1 ? matching.length : idx + 1;
+    }
+  }
+
+  if (insertMatchingIdx >= matching.length) {
     const maxOrder = Math.max(...matching.map((item) => item.order));
     return { order: maxOrder + 1, shifts: [] };
   }
 
-  const activeItems = matching.filter((item) => item.status !== 'done');
-  if (activeItems.length === 0) {
-    const maxOrder = Math.max(...matching.map((item) => item.order));
-    return { order: maxOrder + 1, shifts: [] };
-  }
-
-  const targetRank = BULLET_TYPE_ORDER[type];
-
-  let anchorEndIdx = -1;
-  let i = 0;
-  while (i < activeItems.length) {
-    const groupRank = BULLET_TYPE_ORDER[activeItems[i].type];
-    let groupEndIdx = i;
-    while (
-      groupEndIdx + 1 < activeItems.length &&
-      (activeItems[groupEndIdx + 1].indent ?? 0) === 1
-    ) {
-      groupEndIdx += 1;
-    }
-
-    if (groupRank <= targetRank) {
-      anchorEndIdx = groupEndIdx;
-    }
-
-    i = groupEndIdx + 1;
-  }
-
-  const insertActiveIdx = anchorEndIdx + 1;
   const insertOrder =
-    insertActiveIdx === 0
-      ? activeItems[0].order
-      : activeItems[insertActiveIdx - 1].order + 1;
-
-  const trailingActiveIds = new Set(
-    activeItems.slice(insertActiveIdx).map((item) => item.id)
-  );
+    insertMatchingIdx === 0
+      ? matching[0].order
+      : matching[insertMatchingIdx - 1].order + 1;
 
   const shifts: Array<{ id: string; nextOrder: number }> = [];
-  let minAllowedOrder = insertOrder + 1;
+  let minAllowedOrder = insertOrder + Math.max(1, blockSize);
 
-  for (const item of matching) {
-    const mustFollowInsert =
-      trailingActiveIds.has(item.id) || item.order >= insertOrder;
-
-    if (mustFollowInsert) {
-      const nextOrder = Math.max(item.order + 1, minAllowedOrder);
-      if (nextOrder !== item.order) {
-        shifts.push({ id: item.id, nextOrder });
-      }
-      minAllowedOrder = nextOrder + 1;
+  for (let i = insertMatchingIdx; i < matching.length; i += 1) {
+    const item = matching[i];
+    if (item.order < minAllowedOrder) {
+      shifts.push({ id: item.id, nextOrder: minAllowedOrder });
+      minAllowedOrder += 1;
+    } else {
+      minAllowedOrder = item.order + 1;
     }
   }
 
   return { order: insertOrder, shifts };
+}
+
+/**
+ * Collects consecutive indented (`indent === 1`) children directly beneath a
+ * parent (`indent !== 1`) entry within the same `scope` + `dateKey` that should
+ * travel together on migration/scheduling:
+ * - `note` items (copied to destination; original stays preserved)
+ * - `task` items with `status === 'open'` (moved & marked migrated/scheduled)
+ * Standalone child migrations (`entry.indent === 1`) return an empty list.
+ */
+function findMigratableChildren(
+  allEntries: JournalEntry[],
+  entry: JournalEntry
+): JournalEntry[] {
+  if ((entry.indent ?? 0) === 1) {
+    return [];
+  }
+
+  const sameList = allEntries
+    .filter(
+      (item) => item.scope === entry.scope && item.dateKey === entry.dateKey
+    )
+    .sort(compareEntriesByOrder);
+
+  const parentIdx = sameList.findIndex((item) => item.id === entry.id);
+  if (parentIdx === -1) {
+    return [];
+  }
+
+  const children: JournalEntry[] = [];
+  for (let i = parentIdx + 1; i < sameList.length; i += 1) {
+    const candidate = sameList[i];
+    if ((candidate.indent ?? 0) !== 1) {
+      break;
+    }
+    if (
+      candidate.type === 'note' ||
+      (candidate.type === 'task' && candidate.status === 'open')
+    ) {
+      children.push(candidate);
+    }
+  }
+
+  return children;
 }
 
 export function useJournal(enabled = true) {
@@ -199,14 +259,6 @@ export function useJournal(enabled = true) {
 
     return unsubscribe;
   }, [enabled]);
-
-  const getNextOrder = useCallback((scope: LogScope, dateKey: string): number => {
-    const matching = entriesRef.current.filter(
-      (item) => item.scope === scope && item.dateKey === dateKey
-    );
-    if (matching.length === 0) return 0;
-    return Math.max(...matching.map((item) => item.order)) + 1;
-  }, []);
 
   /**
    * Outbound helper: syncs a newly created ○ event entry to Google Calendar if configured.
@@ -532,14 +584,35 @@ export function useJournal(enabled = true) {
     []
   );
 
-  const migrateEntry = useCallback(
+  const moveEntryBlockToTarget = useCallback(
     async (
       entry: JournalEntry,
       targetScope: LogScope,
-      targetDateKey: string
-    ): Promise<JournalEntry | null> => {
+      targetDateKey: string,
+      sourceStatus: 'migrated' | 'scheduled',
+      pushEventToCalendar: boolean
+    ): Promise<{
+      newParent: JournalEntry;
+      movedOriginalTaskIds: string[];
+    }> => {
+      const migratableChildren = findMigratableChildren(
+        entriesRef.current,
+        entry
+      );
+      const parentIndent: 0 | 1 = entry.indent === 1 ? 1 : 0;
+      const blockSize = 1 + migratableChildren.length;
+
+      const plan = computeInsertOrderPlan(
+        entriesRef.current,
+        targetScope,
+        targetDateKey,
+        entry.type,
+        parentIndent,
+        blockSize
+      );
+
       const now = Date.now();
-      const newEntry: JournalEntry = {
+      const newParent: JournalEntry = {
         id: generateId(),
         scope: targetScope,
         dateKey: targetDateKey,
@@ -547,9 +620,9 @@ export function useJournal(enabled = true) {
         status: 'open',
         content: entry.content,
         priority: Boolean(entry.priority),
-        indent: entry.indent === 1 ? 1 : 0,
+        indent: parentIndent,
         eventTime: entry.eventTime ?? null,
-        order: getNextOrder(targetScope, targetDateKey),
+        order: plan.order,
         migratedToId: null,
         googleEventId: null,
         googleUpdatedAt: null,
@@ -557,20 +630,121 @@ export function useJournal(enabled = true) {
         updatedAt: now,
       };
 
-      try {
-        await journalRepository.addEntry(newEntry);
-        await journalRepository.updateEntry(entry.id, {
-          status: 'migrated',
-          migratedToId: newEntry.id,
+      const childPairs = migratableChildren.map((child, idx) => ({
+        original: child,
+        clone: {
+          id: generateId(),
+          scope: targetScope,
+          dateKey: targetDateKey,
+          type: child.type,
+          status: 'open' as const,
+          content: child.content,
+          priority: Boolean(child.priority),
+          indent: 1 as const,
+          eventTime: child.eventTime ?? null,
+          order: plan.order + 1 + idx,
+          migratedToId: null,
+          googleEventId: null,
+          googleUpdatedAt: null,
+          createdAt: now + 1 + idx,
+          updatedAt: now + 1 + idx,
+        } satisfies JournalEntry,
+      }));
+
+      const newBlockEntries: JournalEntry[] = [
+        newParent,
+        ...childPairs.map((pair) => pair.clone),
+      ];
+
+      // 1) Shift trailing entries in the target dateKey by blockSize to make room
+      if (plan.shifts.length > 0) {
+        const shiftMap = new Map(plan.shifts.map((s) => [s.id, s.nextOrder]));
+        entriesRef.current = entriesRef.current.map((item) => {
+          const shiftedOrder = shiftMap.get(item.id);
+          return shiftedOrder !== undefined
+            ? { ...item, order: shiftedOrder }
+            : item;
         });
-        void pushCreatedEventToCalendar(newEntry);
-        return newEntry;
+        setEntries(entriesRef.current);
+        await Promise.all(
+          plan.shifts.map((s) =>
+            journalRepository.updateEntry(s.id, { order: s.nextOrder })
+          )
+        );
+      }
+
+      // 2) Insert [newParent, ...newChildren] contiguously in the target dateKey
+      for (const created of newBlockEntries) {
+        await journalRepository.addEntry(created);
+      }
+
+      // 3) Mark original parent & moved open task children as migrated/scheduled
+      //    (original note children stay untouched on the original date)
+      const sourceUpdates: Array<{ id: string; migratedToId: string }> = [
+        { id: entry.id, migratedToId: newParent.id },
+      ];
+      const movedOriginalTaskIds: string[] = [entry.id];
+
+      for (const { original, clone } of childPairs) {
+        if (original.type === 'task' && original.status === 'open') {
+          sourceUpdates.push({ id: original.id, migratedToId: clone.id });
+          movedOriginalTaskIds.push(original.id);
+        }
+      }
+
+      await Promise.all(
+        sourceUpdates.map((u) =>
+          journalRepository.updateEntry(u.id, {
+            status: sourceStatus,
+            migratedToId: u.migratedToId,
+          })
+        )
+      );
+
+      // Keep entriesRef synchronized immediately for consecutive batch migrations
+      const sourceUpdateMap = new Map(
+        sourceUpdates.map((u) => [u.id, u.migratedToId])
+      );
+      entriesRef.current = [
+        ...entriesRef.current.map((item) => {
+          const migratedToId = sourceUpdateMap.get(item.id);
+          return migratedToId !== undefined
+            ? { ...item, status: sourceStatus, migratedToId }
+            : item;
+        }),
+        ...newBlockEntries,
+      ];
+
+      if (pushEventToCalendar) {
+        void pushCreatedEventToCalendar(newParent);
+      }
+
+      return { newParent, movedOriginalTaskIds };
+    },
+    [pushCreatedEventToCalendar]
+  );
+
+  const migrateEntry = useCallback(
+    async (
+      entry: JournalEntry,
+      targetScope: LogScope,
+      targetDateKey: string
+    ): Promise<JournalEntry | null> => {
+      try {
+        const { newParent } = await moveEntryBlockToTarget(
+          entry,
+          targetScope,
+          targetDateKey,
+          'migrated',
+          true
+        );
+        return newParent;
       } catch {
         setSyncError('항목 마이그레이션에 실패했습니다.');
         return null;
       }
     },
-    [getNextOrder, pushCreatedEventToCalendar]
+    [moveEntryBlockToTarget]
   );
 
   const migrateMultipleEntries = useCallback(
@@ -581,38 +755,31 @@ export function useJournal(enabled = true) {
     ): Promise<number> => {
       if (items.length === 0) return 0;
 
-      let nextOrder = getNextOrder(targetScope, targetDateKey);
+      const orderedItems = [...items].sort(
+        (a, b) =>
+          a.dateKey.localeCompare(b.dateKey) || compareEntriesByOrder(a, b)
+      );
+      const processedIds = new Set<string>();
       let migratedCount = 0;
 
       try {
-        for (const entry of items) {
-          const now = Date.now();
-          const newEntry: JournalEntry = {
-            id: generateId(),
-            scope: targetScope,
-            dateKey: targetDateKey,
-            type: entry.type,
-            status: 'open',
-            content: entry.content,
-            priority: Boolean(entry.priority),
-            indent: entry.indent === 1 ? 1 : 0,
-            eventTime: entry.eventTime ?? null,
-            order: nextOrder,
-            migratedToId: null,
-            googleEventId: null,
-            googleUpdatedAt: null,
-            createdAt: now,
-            updatedAt: now,
-          };
-          nextOrder += 1;
+        for (const entry of orderedItems) {
+          if (processedIds.has(entry.id)) {
+            continue;
+          }
 
-          await journalRepository.addEntry(newEntry);
-          await journalRepository.updateEntry(entry.id, {
-            status: 'migrated',
-            migratedToId: newEntry.id,
-          });
-          void pushCreatedEventToCalendar(newEntry);
-          migratedCount += 1;
+          const { movedOriginalTaskIds } = await moveEntryBlockToTarget(
+            entry,
+            targetScope,
+            targetDateKey,
+            'migrated',
+            true
+          );
+
+          for (const movedId of movedOriginalTaskIds) {
+            processedIds.add(movedId);
+          }
+          migratedCount += movedOriginalTaskIds.length;
         }
         return migratedCount;
       } catch {
@@ -620,7 +787,7 @@ export function useJournal(enabled = true) {
         return migratedCount;
       }
     },
-    [getNextOrder, pushCreatedEventToCalendar]
+    [moveEntryBlockToTarget]
   );
 
   const scheduleEntry = useCallback(
@@ -628,38 +795,21 @@ export function useJournal(enabled = true) {
       entry: JournalEntry,
       futureMonthKey: string
     ): Promise<JournalEntry | null> => {
-      const now = Date.now();
-      const newEntry: JournalEntry = {
-        id: generateId(),
-        scope: 'future',
-        dateKey: futureMonthKey,
-        type: entry.type,
-        status: 'open',
-        content: entry.content,
-        priority: Boolean(entry.priority),
-        indent: entry.indent === 1 ? 1 : 0,
-        eventTime: entry.eventTime ?? null,
-        order: getNextOrder('future', futureMonthKey),
-        migratedToId: null,
-        googleEventId: null,
-        googleUpdatedAt: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-
       try {
-        await journalRepository.addEntry(newEntry);
-        await journalRepository.updateEntry(entry.id, {
-          status: 'scheduled',
-          migratedToId: newEntry.id,
-        });
-        return newEntry;
+        const { newParent } = await moveEntryBlockToTarget(
+          entry,
+          'future',
+          futureMonthKey,
+          'scheduled',
+          false
+        );
+        return newParent;
       } catch {
         setSyncError('스케줄 이동에 실패했습니다.');
         return null;
       }
     },
-    [getNextOrder]
+    [moveEntryBlockToTarget]
   );
 
   const deleteEntry = useCallback(async (id: string): Promise<void> => {
