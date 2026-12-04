@@ -17,6 +17,7 @@ import {
   getTodayKey,
   toMonthKey,
 } from '../../utils/date';
+import { isLinkedDailyDuplicateOfOpenMonthly } from '../../utils/entryLinks';
 import { PWAInstallButton } from '../PWAInstallButton';
 
 interface IndexViewProps {
@@ -64,6 +65,21 @@ export function IndexView({
   }, [entries]);
 
   const yearGroups = useMemo<YearGroup[]>(() => {
+    const openMonthlyIdsByMonth = new Map<string, Set<string>>();
+    entries.forEach((entry) => {
+      if (
+        entry.scope === 'monthly' &&
+        entry.type === 'task' &&
+        entry.status === 'open'
+      ) {
+        const mKey = toMonthKey(entry.dateKey);
+        const set = openMonthlyIdsByMonth.get(mKey) ?? new Set<string>();
+        set.add(entry.id);
+        openMonthlyIdsByMonth.set(mKey, set);
+      }
+    });
+    const emptySet = new Set<string>();
+
     const monthMap = new Map<string, MonthSummary>();
 
     entries.forEach((entry) => {
@@ -75,7 +91,14 @@ export function IndexView({
         totalEntries: 0,
       };
       existing.totalEntries += 1;
-      if (entry.type === 'task' && entry.status === 'open') {
+      if (
+        entry.type === 'task' &&
+        entry.status === 'open' &&
+        !isLinkedDailyDuplicateOfOpenMonthly(
+          entry,
+          openMonthlyIdsByMonth.get(mKey) ?? emptySet
+        )
+      ) {
         existing.openTasks += 1;
       }
       monthMap.set(mKey, existing);

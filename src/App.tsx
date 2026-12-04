@@ -22,9 +22,20 @@ import type {
   NavigationTarget,
 } from './types/journal';
 import { getCurrentMonthKey, getTodayKey, toMonthKey } from './utils/date';
+import {
+  getLinkedDeleteBatch,
+  isLinkedDailyDuplicateOfOpenMonthly,
+} from './utils/entryLinks';
 
 interface ToastState {
   message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+interface PendingDeleteBatch {
+  primary: JournalEntry;
+  entries: JournalEntry[];
 }
 
 export default function App() {
@@ -57,6 +68,7 @@ export default function App() {
     migrateEntry,
     migrateMultipleEntries,
     scheduleEntry,
+    sendMonthlyToToday,
     deleteEntry,
     purgeDuplicateEntries,
     syncFromGoogleCalendar,
@@ -77,13 +89,15 @@ export default function App() {
   const [guideModalOpen, setGuideModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [isDeduplicating, setIsDeduplicating] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<JournalEntry | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteBatch | null>(
+    null
+  );
   const [committingDeleteIds, setCommittingDeleteIds] = useState<Set<string>>(
     () => new Set()
   );
 
   const toastTimerRef = useRef<number | null>(null);
-  const pendingDeleteRef = useRef<JournalEntry | null>(null);
+  const pendingDeleteRef = useRef<PendingDeleteBatch | null>(null);
   const pendingDeleteTimerRef = useRef<number | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const hasAutoSyncedRef = useRef(false);
@@ -247,21 +261,61 @@ export default function App() {
     [scheduleEntry, showToast]
   );
 
-  const commitDeleteEntry = useCallback(
+  const handleSendToToday = useCallback(
     async (entry: JournalEntry) => {
+      const result = await sendMonthlyToToday(entry);
+      if (!result) return;
+
+      if (result.status === 'already_today') {
+        handleNavigate({
+          view: 'daily',
+          dateKey: result.entry.dateKey,
+          highlightId: result.entry.id,
+        });
+        return;
+      }
+
+      showToast({
+        message: '오늘 데일리로 보냈습니다.',
+        actionLabel: '이동',
+        onAction: () => {
+          if (toastTimerRef.current) {
+            window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = null;
+          }
+          setToast(null);
+          handleNavigate({
+            view: 'daily',
+            dateKey: result.entry.dateKey,
+            highlightId: result.entry.id,
+          });
+        },
+      });
+    },
+    [sendMonthlyToToday, handleNavigate, showToast]
+  );
+
+  const commitDeleteBatch = useCallback(
+    async (batchEntries: JournalEntry[]) => {
+      if (batchEntries.length === 0) return;
+      const ids = batchEntries.map((item) => item.id);
+      const idSet = new Set(ids);
+
       setCommittingDeleteIds((prev) => {
         const next = new Set(prev);
-        next.add(entry.id);
+        for (const id of ids) next.add(id);
         return next;
       });
       try {
-        await deleteEntry(entry.id);
+        await Promise.all(ids.map((id) => deleteEntry(id)));
       } finally {
         setCommittingDeleteIds((prev) => {
-          if (!prev.has(entry.id)) return prev;
           const next = new Set(prev);
-          next.delete(entry.id);
-          return next;
+          let changed = false;
+          for (const id of idSet) {
+            if (next.delete(id)) changed = true;
+          }
+          return changed ? next : prev;
         });
       }
     },
@@ -275,15 +329,27 @@ export default function App() {
         window.clearTimeout(pendingDeleteTimerRef.current);
         pendingDeleteTimerRef.current = null;
       }
-      if (pendingDeleteRef.current && pendingDeleteRef.current.id !== entry.id) {
-        const previousEntry = pendingDeleteRef.current;
+      const previousBatch = pendingDeleteRef.current;
+      if (
+        previousBatch &&
+        !previousBatch.entries.some((item) => item.id === entry.id)
+      ) {
         pendingDeleteRef.current = null;
-        void commitDeleteEntry(previousEntry);
+        void commitDeleteBatch(previousBatch.entries);
       }
 
-      // Hide entry locally without calling Firestore or Google Calendar API yet
-      pendingDeleteRef.current = entry;
-      setPendingDelete(entry);
+      const activeEntries = entries.filter(
+        (item) => !committingDeleteIds.has(item.id)
+      );
+      const batchEntries = getLinkedDeleteBatch(activeEntries, entry);
+      const nextBatch: PendingDeleteBatch = {
+        primary: entry,
+        entries: batchEntries,
+      };
+
+      // Hide entries locally without calling Firestore or Google Calendar API yet
+      pendingDeleteRef.current = nextBatch;
+      setPendingDelete(nextBatch);
 
       // Commit real Firestore + Google Calendar deletion after 5 seconds
       pendingDeleteTimerRef.current = window.setTimeout(() => {
@@ -292,11 +358,11 @@ export default function App() {
         pendingDeleteRef.current = null;
         setPendingDelete(null);
         if (target) {
-          void commitDeleteEntry(target);
+          void commitDeleteBatch(target.entries);
         }
       }, 5000);
     },
-    [commitDeleteEntry]
+    [entries, committingDeleteIds, commitDeleteBatch]
   );
 
   const handleUndoDelete = useCallback(() => {
@@ -317,18 +383,19 @@ export default function App() {
       const target = pendingDeleteRef.current;
       pendingDeleteRef.current = null;
       setPendingDelete(null);
-      await commitDeleteEntry(target);
+      await commitDeleteBatch(target.entries);
     }
     await signOutUser();
-  }, [commitDeleteEntry, signOutUser]);
+  }, [commitDeleteBatch, signOutUser]);
 
   const visibleEntries = useMemo(() => {
-    const pendingId = pendingDelete?.id;
-    if (!pendingId && committingDeleteIds.size === 0) {
+    const pendingCount = pendingDelete?.entries.length ?? 0;
+    if (pendingCount === 0 && committingDeleteIds.size === 0) {
       return entries;
     }
+    const pendingIds = new Set(pendingDelete?.entries.map((item) => item.id));
     return entries.filter(
-      (item) => item.id !== pendingId && !committingDeleteIds.has(item.id)
+      (item) => !pendingIds.has(item.id) && !committingDeleteIds.has(item.id)
     );
   }, [entries, pendingDelete, committingDeleteIds]);
 
@@ -423,12 +490,22 @@ export default function App() {
     }
   }, [isDeduplicating, duplicateEvents, purgeDuplicateEntries, showToast]);
 
-  const openTaskCount = useMemo(
-    () =>
-      visibleEntries.filter((e) => e.type === 'task' && e.status === 'open')
-        .length,
-    [visibleEntries]
-  );
+  const openTaskCount = useMemo(() => {
+    const openMonthlyIds = new Set(
+      visibleEntries
+        .filter(
+          (e) =>
+            e.scope === 'monthly' && e.type === 'task' && e.status === 'open'
+        )
+        .map((e) => e.id)
+    );
+    return visibleEntries.filter(
+      (e) =>
+        e.type === 'task' &&
+        e.status === 'open' &&
+        !isLinkedDailyDuplicateOfOpenMonthly(e, openMonthlyIds)
+    ).length;
+  }, [visibleEntries]);
 
   if (authStatus === 'loading') {
     return (
@@ -564,6 +641,7 @@ export default function App() {
                 onUpdateText={updateEntryContent}
                 onMigrate={handleMigrate}
                 onSchedule={handleSchedule}
+                onSendToToday={handleSendToToday}
                 onDelete={handleDelete}
                 onReorder={reorderEntries}
                 onNavigate={handleNavigate}
@@ -640,6 +718,15 @@ export default function App() {
               className="pointer-events-auto flex items-center gap-3 rounded-lg bg-zinc-900 text-white px-4 py-2.5 text-xs shadow-lg shadow-zinc-900/15"
             >
               <span className="whitespace-nowrap">{toast.message}</span>
+              {toast.actionLabel && toast.onAction && (
+                <button
+                  type="button"
+                  onClick={toast.onAction}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 -mr-1 font-medium text-white bg-white/15 hover:bg-white/25 transition-colors whitespace-nowrap"
+                >
+                  <span>{toast.actionLabel}</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -649,7 +736,11 @@ export default function App() {
               aria-live="polite"
               className="pointer-events-auto flex items-center gap-3 rounded-lg bg-zinc-900 text-white px-4 py-2.5 text-xs shadow-lg shadow-zinc-900/15"
             >
-              <span className="whitespace-nowrap">항목이 삭제되었습니다.</span>
+              <span className="whitespace-nowrap">
+                {pendingDelete.entries.length > 1
+                  ? '연결 항목과 함께 삭제되었습니다.'
+                  : '항목이 삭제되었습니다.'}
+              </span>
               <button
                 type="button"
                 onClick={handleUndoDelete}

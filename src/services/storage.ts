@@ -114,6 +114,7 @@ function sanitizeForFirestore(entry: JournalEntry): JournalEntry {
     eventTime: entry.eventTime ?? null,
     order: entry.order,
     migratedToId: entry.migratedToId ?? null,
+    sourceMonthlyId: entry.sourceMonthlyId ?? null,
     googleEventId: entry.googleEventId ?? null,
     googleUpdatedAt: entry.googleUpdatedAt ?? null,
     createdAt: entry.createdAt,

@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  ArrowUpRight,
   CalendarClock,
   Check,
   ChevronDown,
@@ -29,8 +30,10 @@ import {
   getFutureMonthKeys,
   getNextDayKey,
   getNextMonthKey,
+  getTodayKey,
   toMonthKey,
 } from '../utils/date';
+import { findLinkedDailyForMonthly } from '../utils/entryLinks';
 import { BulletGlyph } from './BulletGlyph';
 
 interface EntryRowProps {
@@ -52,6 +55,7 @@ interface EntryRowProps {
     targetDateKey: string
   ) => void | Promise<void>;
   onSchedule: (entry: JournalEntry, futureMonthKey: string) => void | Promise<void>;
+  onSendToToday?: (entry: JournalEntry) => void | Promise<void>;
   onDelete: (entry: JournalEntry) => void | Promise<void>;
   onNavigate?: (target: NavigationTarget) => void;
   compact?: boolean;
@@ -86,6 +90,7 @@ export function EntryRow({
   onUpdateText,
   onMigrate,
   onSchedule,
+  onSendToToday,
   onDelete,
   onNavigate,
   compact = false,
@@ -241,6 +246,19 @@ export function EntryRow({
   const isMigratedOrScheduled =
     entry.status === 'migrated' || entry.status === 'scheduled';
   const canMigrateOrSchedule = entry.type === 'task' || entry.scope === 'future';
+  const linkedDaily =
+    entry.scope === 'monthly'
+      ? findLinkedDailyForMonthly(allEntries, entry)
+      : undefined;
+  const isAlreadyInToday = Boolean(
+    linkedDaily && linkedDaily.dateKey === getTodayKey()
+  );
+  const canSendToToday = Boolean(
+    onSendToToday &&
+      entry.scope === 'monthly' &&
+      entry.type === 'task' &&
+      entry.status === 'open'
+  );
 
   const futureMonths = getFutureMonthKeys(12);
 
@@ -580,6 +598,37 @@ export function EntryRow({
                 </button>
               </>
             )}
+
+            {canSendToToday &&
+              (isAlreadyInToday && linkedDaily && onNavigate ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrayOpen(false);
+                    onNavigate({
+                      view: 'daily',
+                      dateKey: linkedDaily.dateKey,
+                      highlightId: linkedDaily.id,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-md border border-zinc-200/90 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 transition-colors whitespace-nowrap"
+                >
+                  <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                  <span>오늘 데일리로</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrayOpen(false);
+                    void onSendToToday?.(entry);
+                  }}
+                  className="inline-flex items-center gap-1 min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-md border border-zinc-200/90 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 transition-colors whitespace-nowrap"
+                >
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                  <span>오늘로</span>
+                </button>
+              ))}
 
             {canMigrateOrSchedule && (
               <>

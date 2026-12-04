@@ -14,6 +14,7 @@ export interface JournalEntry {
   eventTime?: string | null;       // 선택: 'HH:mm' 형식 (예: '14:00' 입력 시 파싱, 없으면 종일 일정)
   order: number;                   // 같은 dateKey 내 정렬 순서
   migratedToId?: string | null;    // 마이그레이션 시 생성된 새 항목 ID
+  sourceMonthlyId?: string | null; // 먼슬리 로그에서 데일리로 연동된 원본 먼슬리 항목 ID
   googleEventId?: string | null;   // 구글 캘린더 동기화용 Event ID (event 타입 전용)
   googleUpdatedAt?: string | null; // 충돌 방지용 ISO 타임스탬프
   createdAt: number;               // Unix ms

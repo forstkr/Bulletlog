@@ -12,11 +12,21 @@ import {
   isFullDateKey,
 } from '../services/googleCalendar';
 import { journalRepository } from '../services/storage';
-import type { BulletType, JournalEntry, LogScope } from '../types/journal';
+import type {
+  BulletType,
+  JournalEntry,
+  JournalEntryPatch,
+  LogScope,
+} from '../types/journal';
+import { getTodayKey } from '../utils/date';
 import {
   compareEntriesByOrder,
   groupEntriesIntoBlocks,
 } from '../utils/entryBlocks';
+import {
+  findLinkedCounterpart,
+  findLinkedDailyForMonthly,
+} from '../utils/entryLinks';
 import { generateId, parseEventTimeAndContent } from '../utils/rapidInput';
 
 export interface CreateEntryParams {
@@ -26,6 +36,11 @@ export interface CreateEntryParams {
   rawText: string;
   priority?: boolean;
   indent?: 0 | 1;
+}
+
+export interface SendToTodayResult {
+  entry: JournalEntry;
+  status: 'sent' | 'moved' | 'already_today';
 }
 
 export interface CalendarSyncResult {
@@ -335,6 +350,7 @@ export function useJournal(enabled = true) {
         eventTime,
         order: plan.order,
         migratedToId: null,
+        sourceMonthlyId: null,
         googleEventId: null,
         googleUpdatedAt: null,
         createdAt: now,
@@ -376,16 +392,37 @@ export function useJournal(enabled = true) {
   const toggleTaskStatus = useCallback(async (entry: JournalEntry): Promise<void> => {
     if (entry.type !== 'task') return;
     try {
-      if (entry.status === 'open') {
-        await journalRepository.updateEntry(entry.id, { status: 'done' });
-      } else if (entry.status === 'done') {
-        await journalRepository.updateEntry(entry.id, { status: 'open' });
-      } else {
+      if (entry.status === 'migrated' || entry.status === 'scheduled') {
         await journalRepository.updateEntry(entry.id, {
           status: 'open',
           migratedToId: null,
         });
+        entriesRef.current = entriesRef.current.map((item) =>
+          item.id === entry.id
+            ? { ...item, status: 'open', migratedToId: null }
+            : item
+        );
+        return;
       }
+
+      const nextStatus = entry.status === 'open' ? 'done' : 'open';
+      const linked = findLinkedCounterpart(entriesRef.current, entry);
+      const updateIds = new Set<string>([entry.id]);
+      const updates: Array<Promise<void>> = [
+        journalRepository.updateEntry(entry.id, { status: nextStatus }),
+      ];
+
+      if (linked) {
+        updateIds.add(linked.id);
+        updates.push(
+          journalRepository.updateEntry(linked.id, { status: nextStatus })
+        );
+      }
+
+      await Promise.all(updates);
+      entriesRef.current = entriesRef.current.map((item) =>
+        updateIds.has(item.id) ? { ...item, status: nextStatus } : item
+      );
     } catch {
       setSyncError('상태 변경에 실패했습니다.');
     }
@@ -425,10 +462,38 @@ export function useJournal(enabled = true) {
   const toggleCancelled = useCallback(async (entry: JournalEntry): Promise<void> => {
     if (entry.type !== 'task') return;
     const nextStatus = entry.status === 'cancelled' ? 'open' : 'cancelled';
+    const linked = findLinkedCounterpart(entriesRef.current, entry);
+    const shouldClearMigrated =
+      nextStatus === 'open' &&
+      (entry.status === 'migrated' || entry.status === 'scheduled');
+
     try {
-      await journalRepository.updateEntry(entry.id, {
-        status: nextStatus,
-        ...(nextStatus === 'open' ? { migratedToId: null } : {}),
+      const updates: Array<Promise<void>> = [
+        journalRepository.updateEntry(entry.id, {
+          status: nextStatus,
+          ...(shouldClearMigrated ? { migratedToId: null } : {}),
+        }),
+      ];
+
+      if (linked) {
+        updates.push(
+          journalRepository.updateEntry(linked.id, { status: nextStatus })
+        );
+      }
+
+      await Promise.all(updates);
+      entriesRef.current = entriesRef.current.map((item) => {
+        if (item.id === entry.id) {
+          return {
+            ...item,
+            status: nextStatus,
+            ...(shouldClearMigrated ? { migratedToId: null } : {}),
+          };
+        }
+        if (linked && item.id === linked.id) {
+          return { ...item, status: nextStatus };
+        }
+        return item;
       });
     } catch {
       setSyncError('상태 변경에 실패했습니다.');
@@ -498,6 +563,10 @@ export function useJournal(enabled = true) {
       const isNowEvent = effectiveType === 'event';
       const changedFromEvent = wasEvent && !isNowEvent;
       const changedToTask = entry.type !== 'task' && effectiveType === 'task';
+      const changedType = entry.type !== effectiveType;
+      const linked = changedType
+        ? findLinkedCounterpart(entriesRef.current, entry)
+        : undefined;
 
       const nextStatus =
         effectiveType === 'task'
@@ -507,16 +576,36 @@ export function useJournal(enabled = true) {
           : 'open';
 
       try {
-        await journalRepository.updateEntry(entry.id, {
+        const entryPatch: JournalEntryPatch = {
           type: effectiveType,
           content,
           eventTime: isNowEvent ? eventTime : null,
           status: nextStatus,
-          ...(changedToTask || !isNowEvent ? { migratedToId: null } : {}),
+          ...(changedType ? { migratedToId: null, sourceMonthlyId: null } : {}),
           ...(changedFromEvent
             ? { googleEventId: null, googleUpdatedAt: null }
             : {}),
-        });
+        };
+
+        await journalRepository.updateEntry(entry.id, entryPatch);
+
+        if (changedType && linked) {
+          const linkedPatch: JournalEntryPatch =
+            linked.scope === 'monthly'
+              ? { migratedToId: null }
+              : { sourceMonthlyId: null };
+          await journalRepository.updateEntry(linked.id, linkedPatch);
+
+          entriesRef.current = entriesRef.current.map((item) => {
+            if (item.id === entry.id) {
+              return { ...item, ...entryPatch };
+            }
+            if (item.id === linked.id) {
+              return { ...item, ...linkedPatch };
+            }
+            return item;
+          });
+        }
 
         // If changed from ○ event -> task/note, remove Google Calendar event (unless shared by a duplicate)
         if (
@@ -595,9 +684,75 @@ export function useJournal(enabled = true) {
       newParent: JournalEntry;
       movedOriginalTaskIds: string[];
     }> => {
+      // Deduplicate when migrating a linked daily task back into the same open monthly log
+      if (entry.scope === 'daily' && targetScope === 'monthly') {
+        const linkedMonthly = findLinkedCounterpart(entriesRef.current, entry);
+        if (
+          linkedMonthly &&
+          linkedMonthly.scope === 'monthly' &&
+          linkedMonthly.dateKey === targetDateKey &&
+          linkedMonthly.status === 'open'
+        ) {
+          const migratableChildren = findMigratableChildren(
+            entriesRef.current,
+            entry
+          );
+          const patchMap = new Map<string, JournalEntryPatch>();
+          patchMap.set(entry.id, {
+            status: sourceStatus,
+            migratedToId: linkedMonthly.id,
+            sourceMonthlyId: null,
+          });
+          patchMap.set(linkedMonthly.id, { migratedToId: null });
+          const movedOriginalTaskIds: string[] = [entry.id];
+
+          for (const child of migratableChildren) {
+            if (child.type === 'task' && child.status === 'open') {
+              const childMonthly = findLinkedCounterpart(
+                entriesRef.current,
+                child
+              );
+              if (
+                childMonthly &&
+                childMonthly.scope === 'monthly' &&
+                childMonthly.dateKey === targetDateKey &&
+                childMonthly.status === 'open'
+              ) {
+                patchMap.set(child.id, {
+                  status: sourceStatus,
+                  migratedToId: childMonthly.id,
+                  sourceMonthlyId: null,
+                });
+                patchMap.set(childMonthly.id, { migratedToId: null });
+                movedOriginalTaskIds.push(child.id);
+              }
+            }
+          }
+
+          await Promise.all(
+            Array.from(patchMap.entries()).map(([id, patch]) =>
+              journalRepository.updateEntry(id, patch)
+            )
+          );
+
+          entriesRef.current = entriesRef.current.map((item) => {
+            const patch = patchMap.get(item.id);
+            return patch ? { ...item, ...patch } : item;
+          });
+
+          return { newParent: linkedMonthly, movedOriginalTaskIds };
+        }
+      }
+
       const migratableChildren = findMigratableChildren(
         entriesRef.current,
         entry
+      );
+      const parentLinked = findLinkedCounterpart(entriesRef.current, entry);
+      const childLinkList = migratableChildren.map((child) =>
+        child.type === 'task' && child.status === 'open'
+          ? findLinkedCounterpart(entriesRef.current, child)
+          : undefined
       );
       const parentIndent: 0 | 1 = entry.indent === 1 ? 1 : 0;
       const blockSize = 1 + migratableChildren.length;
@@ -612,6 +767,13 @@ export function useJournal(enabled = true) {
       );
 
       const now = Date.now();
+      const parentSourceMonthlyId =
+        entry.scope === 'daily' &&
+        targetScope === 'daily' &&
+        parentLinked?.scope === 'monthly'
+          ? parentLinked.id
+          : null;
+
       const newParent: JournalEntry = {
         id: generateId(),
         scope: targetScope,
@@ -624,32 +786,45 @@ export function useJournal(enabled = true) {
         eventTime: entry.eventTime ?? null,
         order: plan.order,
         migratedToId: null,
+        sourceMonthlyId: parentSourceMonthlyId,
         googleEventId: null,
         googleUpdatedAt: null,
         createdAt: now,
         updatedAt: now,
       };
 
-      const childPairs = migratableChildren.map((child, idx) => ({
-        original: child,
-        clone: {
-          id: generateId(),
-          scope: targetScope,
-          dateKey: targetDateKey,
-          type: child.type,
-          status: 'open' as const,
-          content: child.content,
-          priority: Boolean(child.priority),
-          indent: 1 as const,
-          eventTime: child.eventTime ?? null,
-          order: plan.order + 1 + idx,
-          migratedToId: null,
-          googleEventId: null,
-          googleUpdatedAt: null,
-          createdAt: now + 1 + idx,
-          updatedAt: now + 1 + idx,
-        } satisfies JournalEntry,
-      }));
+      const childPairs = migratableChildren.map((child, idx) => {
+        const childLinked = childLinkList[idx];
+        const childSourceMonthlyId =
+          child.scope === 'daily' &&
+          targetScope === 'daily' &&
+          childLinked?.scope === 'monthly'
+            ? childLinked.id
+            : null;
+
+        return {
+          original: child,
+          linked: childLinked,
+          clone: {
+            id: generateId(),
+            scope: targetScope,
+            dateKey: targetDateKey,
+            type: child.type,
+            status: 'open' as const,
+            content: child.content,
+            priority: Boolean(child.priority),
+            indent: 1 as const,
+            eventTime: child.eventTime ?? null,
+            order: plan.order + 1 + idx,
+            migratedToId: null,
+            sourceMonthlyId: childSourceMonthlyId,
+            googleEventId: null,
+            googleUpdatedAt: null,
+            createdAt: now + 1 + idx,
+            updatedAt: now + 1 + idx,
+          } satisfies JournalEntry,
+        };
+      });
 
       const newBlockEntries: JournalEntry[] = [
         newParent,
@@ -680,37 +855,65 @@ export function useJournal(enabled = true) {
 
       // 3) Mark original parent & moved open task children as migrated/scheduled
       //    (original note children stay untouched on the original date)
-      const sourceUpdates: Array<{ id: string; migratedToId: string }> = [
-        { id: entry.id, migratedToId: newParent.id },
-      ];
+      //    and propagate/clean up linked Monthly <-> Daily links.
+      const patchMap = new Map<string, JournalEntryPatch>();
       const movedOriginalTaskIds: string[] = [entry.id];
 
-      for (const { original, clone } of childPairs) {
+      const applySourceAndLinkPatches = (
+        original: JournalEntry,
+        clone: JournalEntry,
+        linked: JournalEntry | undefined
+      ) => {
+        patchMap.set(original.id, {
+          status: sourceStatus,
+          migratedToId: clone.id,
+          ...(original.sourceMonthlyId ? { sourceMonthlyId: null } : {}),
+        });
+
+        if (!linked) return;
+
+        if (original.scope === 'daily' && linked.scope === 'monthly') {
+          if (targetScope === 'daily') {
+            patchMap.set(linked.id, { migratedToId: clone.id });
+          } else {
+            patchMap.set(linked.id, {
+              status: sourceStatus,
+              migratedToId: clone.id,
+            });
+          }
+        } else if (original.scope === 'monthly' && linked.scope === 'daily') {
+          if (linked.status === 'open') {
+            patchMap.set(linked.id, {
+              status: sourceStatus,
+              migratedToId: clone.id,
+              sourceMonthlyId: null,
+            });
+          } else {
+            patchMap.set(linked.id, { sourceMonthlyId: null });
+          }
+        }
+      };
+
+      applySourceAndLinkPatches(entry, newParent, parentLinked);
+
+      for (const { original, linked, clone } of childPairs) {
         if (original.type === 'task' && original.status === 'open') {
-          sourceUpdates.push({ id: original.id, migratedToId: clone.id });
           movedOriginalTaskIds.push(original.id);
+          applySourceAndLinkPatches(original, clone, linked);
         }
       }
 
       await Promise.all(
-        sourceUpdates.map((u) =>
-          journalRepository.updateEntry(u.id, {
-            status: sourceStatus,
-            migratedToId: u.migratedToId,
-          })
+        Array.from(patchMap.entries()).map(([id, patch]) =>
+          journalRepository.updateEntry(id, patch)
         )
       );
 
       // Keep entriesRef synchronized immediately for consecutive batch migrations
-      const sourceUpdateMap = new Map(
-        sourceUpdates.map((u) => [u.id, u.migratedToId])
-      );
       entriesRef.current = [
         ...entriesRef.current.map((item) => {
-          const migratedToId = sourceUpdateMap.get(item.id);
-          return migratedToId !== undefined
-            ? { ...item, status: sourceStatus, migratedToId }
-            : item;
+          const patch = patchMap.get(item.id);
+          return patch ? { ...item, ...patch } : item;
         }),
         ...newBlockEntries,
       ];
@@ -806,6 +1009,197 @@ export function useJournal(enabled = true) {
         return newParent;
       } catch {
         setSyncError('스케줄 이동에 실패했습니다.');
+        return null;
+      }
+    },
+    [moveEntryBlockToTarget]
+  );
+
+  const sendMonthlyToToday = useCallback(
+    async (entry: JournalEntry): Promise<SendToTodayResult | null> => {
+      if (
+        entry.scope !== 'monthly' ||
+        entry.type !== 'task' ||
+        entry.status !== 'open'
+      ) {
+        return null;
+      }
+
+      const todayKey = getTodayKey();
+      const existingLinkedDaily = findLinkedDailyForMonthly(
+        entriesRef.current,
+        entry
+      );
+
+      if (existingLinkedDaily) {
+        if (existingLinkedDaily.dateKey === todayKey) {
+          return { entry: existingLinkedDaily, status: 'already_today' };
+        }
+
+        if (existingLinkedDaily.status === 'open') {
+          try {
+            const { newParent } = await moveEntryBlockToTarget(
+              existingLinkedDaily,
+              'daily',
+              todayKey,
+              'migrated',
+              true
+            );
+            return { entry: newParent, status: 'moved' };
+          } catch {
+            setSyncError('오늘 데일리로 보내기에 실패했습니다.');
+            return null;
+          }
+        }
+      }
+
+      try {
+        const rawChildren = findMigratableChildren(entriesRef.current, entry);
+        const childrenToSend: Array<{
+          child: JournalEntry;
+          staleLinkedDaily?: JournalEntry;
+        }> = [];
+
+        for (const child of rawChildren) {
+          if (child.type === 'task' && child.status === 'open') {
+            const linkedChildDaily = findLinkedDailyForMonthly(
+              entriesRef.current,
+              child
+            );
+            if (linkedChildDaily && linkedChildDaily.dateKey === todayKey) {
+              continue;
+            }
+            childrenToSend.push({
+              child,
+              staleLinkedDaily:
+                linkedChildDaily &&
+                linkedChildDaily.dateKey !== todayKey &&
+                linkedChildDaily.status === 'open'
+                  ? linkedChildDaily
+                  : undefined,
+            });
+          } else {
+            childrenToSend.push({ child });
+          }
+        }
+
+        const parentIndent: 0 | 1 = entry.indent === 1 ? 1 : 0;
+        const blockSize = 1 + childrenToSend.length;
+        const plan = computeInsertOrderPlan(
+          entriesRef.current,
+          'daily',
+          todayKey,
+          entry.type,
+          parentIndent,
+          blockSize
+        );
+
+        if (plan.shifts.length > 0) {
+          const shiftMap = new Map(plan.shifts.map((s) => [s.id, s.nextOrder]));
+          entriesRef.current = entriesRef.current.map((item) => {
+            const shiftedOrder = shiftMap.get(item.id);
+            return shiftedOrder !== undefined
+              ? { ...item, order: shiftedOrder }
+              : item;
+          });
+          setEntries(entriesRef.current);
+          await Promise.all(
+            plan.shifts.map((s) =>
+              journalRepository.updateEntry(s.id, { order: s.nextOrder })
+            )
+          );
+        }
+
+        const now = Date.now();
+        const newParent: JournalEntry = {
+          id: generateId(),
+          scope: 'daily',
+          dateKey: todayKey,
+          type: entry.type,
+          status: 'open',
+          content: entry.content,
+          priority: Boolean(entry.priority),
+          indent: parentIndent,
+          eventTime: entry.eventTime ?? null,
+          order: plan.order,
+          migratedToId: null,
+          sourceMonthlyId: entry.id,
+          googleEventId: null,
+          googleUpdatedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        const childPairs = childrenToSend.map(
+          ({ child, staleLinkedDaily }, idx) => ({
+            original: child,
+            staleLinkedDaily,
+            clone: {
+              id: generateId(),
+              scope: 'daily' as const,
+              dateKey: todayKey,
+              type: child.type,
+              status: 'open' as const,
+              content: child.content,
+              priority: Boolean(child.priority),
+              indent: 1 as const,
+              eventTime: child.eventTime ?? null,
+              order: plan.order + 1 + idx,
+              migratedToId: null,
+              sourceMonthlyId: child.type === 'task' ? child.id : null,
+              googleEventId: null,
+              googleUpdatedAt: null,
+              createdAt: now + 1 + idx,
+              updatedAt: now + 1 + idx,
+            } satisfies JournalEntry,
+          })
+        );
+
+        const newBlockEntries: JournalEntry[] = [
+          newParent,
+          ...childPairs.map((pair) => pair.clone),
+        ];
+
+        for (const created of newBlockEntries) {
+          await journalRepository.addEntry(created);
+        }
+
+        const patchMap = new Map<string, JournalEntryPatch>();
+        patchMap.set(entry.id, { migratedToId: newParent.id });
+        if (existingLinkedDaily && existingLinkedDaily.status !== 'open') {
+          patchMap.set(existingLinkedDaily.id, { sourceMonthlyId: null });
+        }
+
+        for (const { original, staleLinkedDaily, clone } of childPairs) {
+          if (original.type === 'task' && original.status === 'open') {
+            patchMap.set(original.id, { migratedToId: clone.id });
+            if (staleLinkedDaily) {
+              patchMap.set(staleLinkedDaily.id, {
+                status: 'migrated',
+                migratedToId: clone.id,
+                sourceMonthlyId: null,
+              });
+            }
+          }
+        }
+
+        await Promise.all(
+          Array.from(patchMap.entries()).map(([id, patch]) =>
+            journalRepository.updateEntry(id, patch)
+          )
+        );
+
+        entriesRef.current = [
+          ...entriesRef.current.map((item) => {
+            const patch = patchMap.get(item.id);
+            return patch ? { ...item, ...patch } : item;
+          }),
+          ...newBlockEntries,
+        ];
+
+        return { entry: newParent, status: 'sent' };
+      } catch {
+        setSyncError('오늘 데일리로 보내기에 실패했습니다.');
         return null;
       }
     },
@@ -1042,6 +1436,7 @@ export function useJournal(enabled = true) {
             eventTime: remote.eventTime,
             order: plan.order,
             migratedToId: null,
+            sourceMonthlyId: null,
             googleEventId: remote.googleEventId,
             googleUpdatedAt: remote.googleUpdatedAt,
             createdAt: now,
@@ -1220,6 +1615,7 @@ export function useJournal(enabled = true) {
     migrateEntry,
     migrateMultipleEntries,
     scheduleEntry,
+    sendMonthlyToToday,
     deleteEntry,
     purgeDuplicateEntries,
     restoreEntry,

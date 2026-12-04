@@ -17,6 +17,7 @@ import {
   toMonthKey,
 } from '../../utils/date';
 import { sortEntriesByBlock } from '../../utils/entryBlocks';
+import { isLinkedDailyDuplicateOfOpenMonthly } from '../../utils/entryLinks';
 import { EntryRow } from '../EntryRow';
 import { MonthlyMigrationModal } from '../MonthlyMigrationModal';
 import { RapidInput } from '../RapidInput';
@@ -49,6 +50,7 @@ interface MonthlyLogViewProps {
     targetDateKey: string
   ) => Promise<void>;
   onSchedule: (entry: JournalEntry, futureMonthKey: string) => Promise<void>;
+  onSendToToday: (entry: JournalEntry) => Promise<void>;
   onDelete: (entry: JournalEntry) => Promise<void>;
   onReorder: (orderedEntries: JournalEntry[]) => Promise<void>;
   onNavigate: (target: NavigationTarget) => void;
@@ -69,6 +71,7 @@ export function MonthlyLogView({
   onUpdateText,
   onMigrate,
   onSchedule,
+  onSendToToday,
   onDelete,
   onReorder,
   onNavigate,
@@ -161,13 +164,16 @@ export function MonthlyLogView({
       )
       .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
 
+    const monthlyOpenIds = new Set(monthlyOpen.map((e) => e.id));
+
     const dailyOpen = entries
       .filter(
         (e) =>
           e.scope === 'daily' &&
           toMonthKey(e.dateKey) === monthKey &&
           e.type === 'task' &&
-          e.status === 'open'
+          e.status === 'open' &&
+          !isLinkedDailyDuplicateOfOpenMonthly(e, monthlyOpenIds)
       )
       .sort(
         (a, b) =>
@@ -437,6 +443,7 @@ export function MonthlyLogView({
                   onUpdateText={onUpdateText}
                   onMigrate={onMigrate}
                   onSchedule={onSchedule}
+                  onSendToToday={onSendToToday}
                   onDelete={onDelete}
                   onNavigate={onNavigate}
                   canMoveUp={canMoveEntry(entry, 'up')}
