@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bulletlog 위젯</string>
+    <string name="widget_name">Bulletlog 오늘</string>
+    <string name="widget_description">오늘의 데일리 로그를 홈 화면에서 확인하고 바로 완료 체크합니다.</string>
+    <string name="widget_loading">불러오는 중...</string>
+</resources>
