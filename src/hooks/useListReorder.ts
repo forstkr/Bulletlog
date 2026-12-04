@@ -8,6 +8,11 @@ import {
 } from 'react';
 import type { JournalEntry } from '../types/journal';
 import {
+  buildSingleEntryDropResult,
+  resolveDropIndentAtSlot,
+  resolveHorizontalIntent,
+} from '../utils/dragReorder';
+import {
   type EntryBlock,
   flattenEntryBlocks,
   groupOrderedEntriesIntoBlocks,
@@ -18,6 +23,8 @@ export type DropPosition = 'before' | 'after';
 export interface DropIndicator {
   targetId: string;
   position: DropPosition;
+  indent: 0 | 1;
+  insertIdx?: number;
   targetBlockRootId?: string;
 }
 
@@ -26,6 +33,7 @@ export interface EntryDragProps {
   canDrag: boolean;
   isDragging: boolean;
   dropPosition: DropPosition | null;
+  dropIndent: 0 | 1 | null;
   onHandlePointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => void;
 }
 
@@ -33,32 +41,41 @@ export function useListReorder(
   items: JournalEntry[],
   onReorder: (orderedEntries: JournalEntry[]) => void | Promise<void>
 ) {
-  const { activeBlocks, doneBlocks, activeEntries, doneEntries, doneBlockEntryIds } =
-    useMemo(() => {
-      const blocks = groupOrderedEntriesIntoBlocks(items);
-      const nextActiveBlocks: EntryBlock[] = [];
-      const nextDoneBlocks: EntryBlock[] = [];
+  const {
+    activeBlocks,
+    doneBlocks,
+    activeEntries,
+    doneEntries,
+    doneBlockEntryIds,
+    blockChildCountMap,
+  } = useMemo(() => {
+    const blocks = groupOrderedEntriesIntoBlocks(items);
+    const nextActiveBlocks: EntryBlock[] = [];
+    const nextDoneBlocks: EntryBlock[] = [];
+    const nextChildCountMap = new Map<string, number>();
 
-      for (const block of blocks) {
-        if (block.root.status === 'done') {
-          nextDoneBlocks.push(block);
-        } else {
-          nextActiveBlocks.push(block);
-        }
+    for (const block of blocks) {
+      nextChildCountMap.set(block.root.id, block.children.length);
+      if (block.root.status === 'done') {
+        nextDoneBlocks.push(block);
+      } else {
+        nextActiveBlocks.push(block);
       }
+    }
 
-      const nextActiveEntries = flattenEntryBlocks(nextActiveBlocks);
-      const nextDoneEntries = flattenEntryBlocks(nextDoneBlocks);
-      const nextDoneIds = new Set(nextDoneEntries.map((entry) => entry.id));
+    const nextActiveEntries = flattenEntryBlocks(nextActiveBlocks);
+    const nextDoneEntries = flattenEntryBlocks(nextDoneBlocks);
+    const nextDoneIds = new Set(nextDoneEntries.map((entry) => entry.id));
 
-      return {
-        activeBlocks: nextActiveBlocks,
-        doneBlocks: nextDoneBlocks,
-        activeEntries: nextActiveEntries,
-        doneEntries: nextDoneEntries,
-        doneBlockEntryIds: nextDoneIds,
-      };
-    }, [items]);
+    return {
+      activeBlocks: nextActiveBlocks,
+      doneBlocks: nextDoneBlocks,
+      activeEntries: nextActiveEntries,
+      doneEntries: nextDoneEntries,
+      doneBlockEntryIds: nextDoneIds,
+      blockChildCountMap: nextChildCountMap,
+    };
+  }, [items]);
 
   const [draggingIds, setDraggingIds] = useState<Set<string>>(new Set());
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
@@ -73,6 +90,8 @@ export function useListReorder(
   doneEntriesRef.current = doneEntries;
   const doneBlockEntryIdsRef = useRef(doneBlockEntryIds);
   doneBlockEntryIdsRef.current = doneBlockEntryIds;
+  const blockChildCountMapRef = useRef(blockChildCountMap);
+  blockChildCountMapRef.current = blockChildCountMap;
   const onReorderRef = useRef(onReorder);
   onReorderRef.current = onReorder;
 
@@ -84,98 +103,6 @@ export function useListReorder(
       cleanupListenersRef.current?.();
     };
   }, []);
-
-  const canMoveEntry = useCallback(
-    (entry: JournalEntry, direction: 'up' | 'down'): boolean => {
-      if (doneBlockEntryIds.has(entry.id) || entry.status === 'done') {
-        return false;
-      }
-
-      if ((entry.indent ?? 0) !== 1) {
-        const blockIdx = activeBlocks.findIndex((b) => b.root.id === entry.id);
-        if (blockIdx === -1) return false;
-        return direction === 'up'
-          ? blockIdx > 0
-          : blockIdx < activeBlocks.length - 1;
-      }
-
-      const entryIdx = activeEntries.findIndex((item) => item.id === entry.id);
-      if (entryIdx === -1) return false;
-
-      if (direction === 'up') {
-        for (let i = entryIdx - 1; i >= 0; i -= 1) {
-          if (activeEntries[i].status !== 'done') return true;
-        }
-        return false;
-      }
-
-      for (let i = entryIdx + 1; i < activeEntries.length; i += 1) {
-        if (activeEntries[i].status !== 'done') return true;
-      }
-      return false;
-    },
-    [activeBlocks, activeEntries, doneBlockEntryIds]
-  );
-
-  const moveEntry = useCallback(
-    (entry: JournalEntry, direction: 'up' | 'down') => {
-      if (doneBlockEntryIds.has(entry.id) || entry.status === 'done') {
-        return;
-      }
-
-      // Parent entry (indent !== 1): move entire block together
-      if ((entry.indent ?? 0) !== 1) {
-        const blockIdx = activeBlocks.findIndex((b) => b.root.id === entry.id);
-        if (blockIdx === -1) return;
-
-        const targetBlockIdx =
-          direction === 'up' ? blockIdx - 1 : blockIdx + 1;
-        if (targetBlockIdx < 0 || targetBlockIdx >= activeBlocks.length) return;
-
-        const nextActiveBlocks = [...activeBlocks];
-        const [movedBlock] = nextActiveBlocks.splice(blockIdx, 1);
-        nextActiveBlocks.splice(targetBlockIdx, 0, movedBlock);
-
-        const nextList = [
-          ...flattenEntryBlocks(nextActiveBlocks),
-          ...doneEntries,
-        ];
-        void onReorder(nextList);
-        return;
-      }
-
-      // Indented child entry (indent === 1): move only this child entry
-      const entryIdx = activeEntries.findIndex((item) => item.id === entry.id);
-      if (entryIdx === -1) return;
-
-      let targetIdx = -1;
-      if (direction === 'up') {
-        for (let i = entryIdx - 1; i >= 0; i -= 1) {
-          if (activeEntries[i].status !== 'done') {
-            targetIdx = i;
-            break;
-          }
-        }
-      } else {
-        for (let i = entryIdx + 1; i < activeEntries.length; i += 1) {
-          if (activeEntries[i].status !== 'done') {
-            targetIdx = i;
-            break;
-          }
-        }
-      }
-
-      if (targetIdx === -1) return;
-
-      const nextActive = [...activeEntries];
-      const [moved] = nextActive.splice(entryIdx, 1);
-      nextActive.splice(targetIdx, 0, moved);
-
-      const nextList = [...nextActive, ...doneEntries];
-      void onReorder(nextList);
-    },
-    [activeBlocks, activeEntries, doneBlockEntryIds, doneEntries, onReorder]
-  );
 
   const computeParentBlockDropTarget = useCallback(
     (
@@ -234,6 +161,7 @@ export function useListReorder(
           return {
             targetId: metric.block.root.id,
             position: 'before',
+            indent: 0,
             targetBlockRootId: metric.block.root.id,
           };
         }
@@ -243,19 +171,20 @@ export function useListReorder(
       return {
         targetId: lastMetric.lastEntryId,
         position: 'after',
+        indent: 0,
         targetBlockRootId: lastMetric.block.root.id,
       };
     },
     []
   );
 
-  const computeSingleEntryDropTarget = useCallback(
+  const computeSingleItemInsertIndex = useCallback(
     (
+      remaining: JournalEntry[],
       clientY: number,
       listContainer: HTMLElement | null
-    ): DropIndicator | null => {
-      const currentActiveEntries = activeEntriesRef.current;
-      if (currentActiveEntries.length <= 1) return null;
+    ): number => {
+      if (remaining.length === 0) return 0;
 
       const root: ParentNode = listContainer ?? document;
       const elementMap = new Map<string, HTMLElement>();
@@ -264,26 +193,21 @@ export function useListReorder(
         if (id) elementMap.set(id, el);
       });
 
-      const activeNodes = currentActiveEntries
-        .map((item) => {
+      const nodes = remaining
+        .map((item, idx) => {
           const el = elementMap.get(item.id);
-          return el ? { id: item.id, rect: el.getBoundingClientRect() } : null;
+          return el ? { idx, rect: el.getBoundingClientRect() } : null;
         })
-        .filter(
-          (node): node is { id: string; rect: DOMRect } => node !== null
-        );
+        .filter((node): node is { idx: number; rect: DOMRect } => node !== null);
 
-      if (activeNodes.length === 0) return null;
-
-      for (const node of activeNodes) {
+      for (const node of nodes) {
         const midpoint = node.rect.top + node.rect.height / 2;
         if (clientY < midpoint) {
-          return { targetId: node.id, position: 'before' };
+          return node.idx;
         }
       }
 
-      const lastNode = activeNodes[activeNodes.length - 1];
-      return { targetId: lastNode.id, position: 'after' };
+      return remaining.length;
     },
     []
   );
@@ -298,12 +222,14 @@ export function useListReorder(
       }
       if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-      const isParentDrag = (entry.indent ?? 0) !== 1;
-      const sourceBlock = isParentDrag
+      const childCount = blockChildCountMapRef.current.get(entry.id) ?? 0;
+      const isParentBlockWithChildren =
+        (entry.indent ?? 0) !== 1 && childCount > 0;
+      const sourceBlock = isParentBlockWithChildren
         ? activeBlocksRef.current.find((b) => b.root.id === entry.id)
         : undefined;
 
-      if (isParentDrag) {
+      if (isParentBlockWithChildren) {
         if (!sourceBlock || activeBlocksRef.current.length <= 1) return;
       } else {
         if (activeEntriesRef.current.length <= 1) return;
@@ -315,6 +241,22 @@ export function useListReorder(
       cleanupListenersRef.current?.();
 
       const sourceId = entry.id;
+      const activePointerId = e.pointerId;
+      const startX = e.clientX;
+      const startIndent: 0 | 1 = entry.indent === 1 ? 1 : 0;
+      let horizontalIntent: 0 | 1 = startIndent;
+
+      const remainingEntries = isParentBlockWithChildren
+        ? []
+        : activeEntriesRef.current.filter((item) => item.id !== sourceId);
+      const sourceItem = isParentBlockWithChildren
+        ? undefined
+        : activeEntriesRef.current.find((item) => item.id === sourceId);
+
+      if (!isParentBlockWithChildren && (!sourceItem || remainingEntries.length === 0)) {
+        return;
+      }
+
       const listContainer = e.currentTarget.closest(
         '[data-reorder-list]'
       ) as HTMLElement | null;
@@ -332,20 +274,63 @@ export function useListReorder(
       dropIndicatorRef.current = null;
       setDropIndicator(null);
 
-      const handlePointerMove = (moveEvent: PointerEvent) => {
-        const nextIndicator = isParentDrag
-          ? computeParentBlockDropTarget(moveEvent.clientY, listContainer)
-          : computeSingleEntryDropTarget(moveEvent.clientY, listContainer);
-
+      const updateDropIndicator = (nextIndicator: DropIndicator | null) => {
         const prev = dropIndicatorRef.current;
         if (
           prev?.targetId !== nextIndicator?.targetId ||
           prev?.position !== nextIndicator?.position ||
+          prev?.indent !== nextIndicator?.indent ||
+          prev?.insertIdx !== nextIndicator?.insertIdx ||
           prev?.targetBlockRootId !== nextIndicator?.targetBlockRootId
         ) {
           dropIndicatorRef.current = nextIndicator;
           setDropIndicator(nextIndicator);
         }
+      };
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== activePointerId) return;
+
+        if (isParentBlockWithChildren) {
+          updateDropIndicator(
+            computeParentBlockDropTarget(moveEvent.clientY, listContainer)
+          );
+          return;
+        }
+
+        horizontalIntent = resolveHorizontalIntent(
+          startIndent,
+          horizontalIntent,
+          moveEvent.clientX - startX
+        );
+
+        const insertIdx = computeSingleItemInsertIndex(
+          remainingEntries,
+          moveEvent.clientY,
+          listContainer
+        );
+        const dropIndent = resolveDropIndentAtSlot(
+          remainingEntries,
+          insertIdx,
+          horizontalIntent
+        );
+
+        const { indicator } = buildSingleEntryDropResult(
+          remainingEntries,
+          sourceItem!,
+          insertIdx,
+          dropIndent,
+          doneEntriesRef.current
+        );
+
+        updateDropIndicator(
+          indicator
+            ? {
+                ...indicator,
+                insertIdx,
+              }
+            : null
+        );
       };
 
       const finishDrag = (commit: boolean) => {
@@ -358,7 +343,7 @@ export function useListReorder(
 
         if (!commit || !finalTarget) return;
 
-        if (isParentDrag) {
+        if (isParentBlockWithChildren) {
           const targetRootId = finalTarget.targetBlockRootId;
           if (!targetRootId || targetRootId === sourceId) return;
 
@@ -396,36 +381,34 @@ export function useListReorder(
           return;
         }
 
-        // Single indented child drag
-        if (finalTarget.targetId === sourceId) return;
+        if (finalTarget.insertIdx === undefined || !sourceItem) return;
 
-        const currentActive = activeEntriesRef.current;
-        const sourceItem = currentActive.find((item) => item.id === sourceId);
-        if (!sourceItem) return;
-
-        const remaining = currentActive.filter((item) => item.id !== sourceId);
-        const targetIdx = remaining.findIndex(
-          (item) => item.id === finalTarget.targetId
+        const { nextList } = buildSingleEntryDropResult(
+          remainingEntries,
+          sourceItem,
+          finalTarget.insertIdx,
+          finalTarget.indent,
+          doneEntriesRef.current
         );
-        if (targetIdx === -1) return;
 
-        const insertIdx =
-          finalTarget.position === 'before' ? targetIdx : targetIdx + 1;
-
-        const nextActive = [...remaining];
-        nextActive.splice(insertIdx, 0, sourceItem);
-
-        const nextList = [...nextActive, ...doneEntriesRef.current];
-        const hasOrderChanged = nextList.some(
-          (item, idx) => item.id !== itemsRef.current[idx]?.id
+        const hasChanged = nextList.some(
+          (item, idx) =>
+            item.id !== itemsRef.current[idx]?.id ||
+            (item.indent ?? 0) !== (itemsRef.current[idx]?.indent ?? 0)
         );
-        if (!hasOrderChanged) return;
+        if (!hasChanged) return;
 
         void onReorderRef.current(nextList);
       };
 
-      const handlePointerUp = () => finishDrag(true);
-      const handlePointerCancel = () => finishDrag(false);
+      const handlePointerUp = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId !== activePointerId) return;
+        finishDrag(true);
+      };
+      const handlePointerCancel = (cancelEvent: PointerEvent) => {
+        if (cancelEvent.pointerId !== activePointerId) return;
+        finishDrag(false);
+      };
 
       const cleanup = () => {
         window.removeEventListener('pointermove', handlePointerMove);
@@ -442,26 +425,31 @@ export function useListReorder(
       window.addEventListener('pointerup', handlePointerUp);
       window.addEventListener('pointercancel', handlePointerCancel);
     },
-    [computeParentBlockDropTarget, computeSingleEntryDropTarget]
+    [computeParentBlockDropTarget, computeSingleItemInsertIndex]
   );
 
   const getDragProps = useCallback(
     (entry: JournalEntry): EntryDragProps => {
       const inDoneBlock = doneBlockEntryIds.has(entry.id);
       const showHandle = !inDoneBlock && entry.status !== 'done';
-      const isParent = (entry.indent ?? 0) !== 1;
+      const isParentBlockWithChildren =
+        (entry.indent ?? 0) !== 1 && (blockChildCountMap.get(entry.id) ?? 0) > 0;
       const canDrag =
         showHandle &&
-        (isParent ? activeBlocks.length > 1 : activeEntries.length > 1);
+        (isParentBlockWithChildren
+          ? activeBlocks.length > 1
+          : activeEntries.length > 1);
+
+      const isTarget = Boolean(
+        dropIndicator && dropIndicator.targetId === entry.id
+      );
 
       return {
         showHandle,
         canDrag,
         isDragging: draggingIds.has(entry.id),
-        dropPosition:
-          dropIndicator && dropIndicator.targetId === entry.id
-            ? dropIndicator.position
-            : null,
+        dropPosition: isTarget ? dropIndicator!.position : null,
+        dropIndent: isTarget ? dropIndicator!.indent : null,
         onHandlePointerDown: (e: ReactPointerEvent<HTMLButtonElement>) =>
           startPointerDrag(entry, e),
       };
@@ -469,6 +457,7 @@ export function useListReorder(
     [
       activeBlocks.length,
       activeEntries.length,
+      blockChildCountMap,
       doneBlockEntryIds,
       draggingIds,
       dropIndicator,
@@ -479,8 +468,6 @@ export function useListReorder(
   return {
     activeCount: activeEntries.length,
     doneBlockCount: doneBlocks.length,
-    canMoveEntry,
-    moveEntry,
     getDragProps,
   };
 }

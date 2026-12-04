@@ -3,8 +3,6 @@ import {
   ArrowUpRight,
   CalendarClock,
   Check,
-  ChevronDown,
-  ChevronUp,
   GripVertical,
   IndentDecrease,
   IndentIncrease,
@@ -60,10 +58,6 @@ interface EntryRowProps {
   onNavigate?: (target: NavigationTarget) => void;
   compact?: boolean;
   dimmed?: boolean;
-  canMoveUp?: boolean;
-  canMoveDown?: boolean;
-  onMoveUp?: () => void;
-  onMoveDown?: () => void;
   dragProps?: EntryDragProps;
 }
 
@@ -95,10 +89,6 @@ export function EntryRow({
   onNavigate,
   compact = false,
   dimmed = false,
-  canMoveUp = false,
-  canMoveDown = false,
-  onMoveUp,
-  onMoveDown,
   dragProps,
 }: EntryRowProps) {
   const [isEditing, setIsEditing] = useState(false);
@@ -166,28 +156,6 @@ export function EntryRow({
   };
 
   const isIndented = entry.indent === 1;
-  const reorderEnabled = Boolean(onMoveUp || onMoveDown);
-
-  const triggerMoveWithFocus = (
-    direction: 'up' | 'down',
-    focusTarget: 'input' | 'row'
-  ) => {
-    if (direction === 'up' && canMoveUp && onMoveUp) {
-      onMoveUp();
-    } else if (direction === 'down' && canMoveDown && onMoveDown) {
-      onMoveDown();
-    } else {
-      return;
-    }
-
-    window.requestAnimationFrame(() => {
-      if (focusTarget === 'input') {
-        editInputRef.current?.focus();
-      } else {
-        rowRef.current?.focus();
-      }
-    });
-  };
 
   const handleEditKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Tab') {
@@ -195,16 +163,6 @@ export function EntryRow({
       e.stopPropagation();
       const nextIndent: 0 | 1 = e.shiftKey ? 0 : isIndented ? 0 : 1;
       void onSetIndent(entry, nextIndent);
-      return;
-    }
-    if (
-      reorderEnabled &&
-      e.altKey &&
-      (e.key === 'ArrowUp' || e.key === 'ArrowDown')
-    ) {
-      e.preventDefault();
-      e.stopPropagation();
-      triggerMoveWithFocus(e.key === 'ArrowUp' ? 'up' : 'down', 'input');
       return;
     }
     if (e.key === 'Enter') {
@@ -224,16 +182,6 @@ export function EntryRow({
       e.preventDefault();
       const nextIndent: 0 | 1 = e.shiftKey ? 0 : isIndented ? 0 : 1;
       void onSetIndent(entry, nextIndent);
-      return;
-    }
-
-    if (
-      reorderEnabled &&
-      e.altKey &&
-      (e.key === 'ArrowUp' || e.key === 'ArrowDown')
-    ) {
-      e.preventDefault();
-      triggerMoveWithFocus(e.key === 'ArrowUp' ? 'up' : 'down', 'row');
     }
   };
 
@@ -301,17 +249,17 @@ export function EntryRow({
             : 'hover:bg-zinc-50/90'
       }`}
     >
-      {/* Thin horizontal drop guideline for pointer drag reordering */}
-      {dragProps?.dropPosition === 'before' && (
+      {/* Thin horizontal drop guideline for pointer drag reordering & grouping */}
+      {dragProps?.dropPosition && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute left-1.5 right-1.5 -top-[1px] h-0.5 rounded-full bg-blue-600 z-10"
-        />
-      )}
-      {dragProps?.dropPosition === 'after' && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute left-1.5 right-1.5 -bottom-[1px] h-0.5 rounded-full bg-blue-600 z-10"
+          className={`pointer-events-none absolute right-1.5 h-0.5 rounded-full bg-blue-600 z-10 transition-[left] duration-100 ${
+            dragProps.dropPosition === 'before' ? '-top-[1px]' : '-bottom-[1px]'
+          } ${
+            dragProps.dropIndent === 1
+              ? "left-8 before:content-[''] before:absolute before:-left-1 before:top-1/2 before:-translate-y-1/2 before:w-1.5 before:h-1.5 before:rounded-full before:bg-blue-600"
+              : 'left-1.5'
+          }`}
         />
       )}
 
@@ -473,7 +421,7 @@ export function EntryRow({
                   aria-label="순서 변경 드래그"
                   title={
                     dragProps.canDrag
-                      ? '드래그하여 순서 변경'
+                      ? '드래그하여 순서 변경 (좌우로 밀어 그룹화·해제)'
                       : '순서를 바꿀 수 있는 항목이 2개 이상일 때 활성화됩니다'
                   }
                   className={`touch-none select-none flex items-center justify-center w-8 h-10 -my-2 md:w-7 md:h-8 md:-my-1 rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 ${
@@ -566,38 +514,6 @@ export function EntryRow({
                 </>
               )}
             </button>
-
-            {reorderEnabled && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTrayOpen(false);
-                    onMoveUp?.();
-                  }}
-                  disabled={!canMoveUp}
-                  title="위로 이동 (Alt+↑)"
-                  className="inline-flex items-center gap-1 min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-md border border-zinc-200/90 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-white transition-colors whitespace-nowrap"
-                >
-                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                  <span>위로</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTrayOpen(false);
-                    onMoveDown?.();
-                  }}
-                  disabled={!canMoveDown}
-                  title="아래로 이동 (Alt+↓)"
-                  className="inline-flex items-center gap-1 min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-md border border-zinc-200/90 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-white transition-colors whitespace-nowrap"
-                >
-                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                  <span>아래로</span>
-                </button>
-              </>
-            )}
 
             {canSendToToday &&
               (isAlreadyInToday && linkedDaily && onNavigate ? (

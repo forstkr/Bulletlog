@@ -504,31 +504,42 @@ export function useJournal(enabled = true) {
     async (orderedEntries: JournalEntry[]): Promise<void> => {
       if (orderedEntries.length === 0) return;
 
-      const orderMap = new Map<string, number>();
+      const currentById = new Map(
+        entriesRef.current.map((item) => [item.id, item])
+      );
+      const patchMap = new Map<string, { order?: number; indent?: 0 | 1 }>();
+
       orderedEntries.forEach((entry, index) => {
-        orderMap.set(entry.id, index);
+        const current = currentById.get(entry.id) ?? entry;
+        const nextIndent: 0 | 1 = entry.indent === 1 ? 1 : 0;
+        const currentIndent: 0 | 1 = current.indent === 1 ? 1 : 0;
+        const orderChanged = current.order !== index;
+        const indentChanged = currentIndent !== nextIndent;
+
+        if (orderChanged || indentChanged) {
+          patchMap.set(entry.id, {
+            ...(orderChanged ? { order: index } : {}),
+            ...(indentChanged ? { indent: nextIndent } : {}),
+          });
+        }
       });
 
-      // Optimistic local state update so reordering feels immediate
-      setEntries((prev) =>
-        prev.map((item) => {
-          const nextOrder = orderMap.get(item.id);
-          return nextOrder !== undefined && item.order !== nextOrder
-            ? { ...item, order: nextOrder }
-            : item;
-        })
-      );
+      if (patchMap.size === 0) return;
 
-      const updates = orderedEntries
-        .map((entry, index) => ({ entry, index }))
-        .filter(({ entry, index }) => entry.order !== index);
+      const applyPatches = (list: JournalEntry[]) =>
+        list.map((item) => {
+          const patch = patchMap.get(item.id);
+          return patch ? { ...item, ...patch } : item;
+        });
 
-      if (updates.length === 0) return;
+      // Optimistic local state update so reordering + grouping feel immediate
+      entriesRef.current = applyPatches(entriesRef.current);
+      setEntries((prev) => applyPatches(prev));
 
       try {
         await Promise.all(
-          updates.map(({ entry, index }) =>
-            journalRepository.updateEntry(entry.id, { order: index })
+          Array.from(patchMap.entries()).map(([id, patch]) =>
+            journalRepository.updateEntry(id, patch)
           )
         );
       } catch {

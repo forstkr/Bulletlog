@@ -96,10 +96,7 @@ export function DailyLogView({
 
   const dayEntries = sortedDay.entries;
 
-  const { canMoveEntry, moveEntry, getDragProps } = useListReorder(
-    dayEntries,
-    onReorder
-  );
+  const { getDragProps } = useListReorder(dayEntries, onReorder);
 
   const datesWithEntries = useMemo(() => {
     const set = new Set<string>();
@@ -254,10 +251,6 @@ export function DailyLogView({
                 onSchedule={onSchedule}
                 onDelete={onDelete}
                 onNavigate={onNavigate}
-                canMoveUp={canMoveEntry(entry, 'up')}
-                canMoveDown={canMoveEntry(entry, 'down')}
-                onMoveUp={() => moveEntry(entry, 'up')}
-                onMoveDown={() => moveEntry(entry, 'down')}
                 dragProps={getDragProps(entry)}
               />
             ))}

@@ -131,10 +131,7 @@ export function MonthlyLogView({
 
   const monthlyTaskEntries = sortedMonthlyTasks.entries;
 
-  const { canMoveEntry, moveEntry, getDragProps } = useListReorder(
-    monthlyTaskEntries,
-    onReorder
-  );
+  const { getDragProps } = useListReorder(monthlyTaskEntries, onReorder);
 
   const totalMonthEventsCount = useMemo(() => {
     let count = monthlyEvents.length;
@@ -446,10 +443,6 @@ export function MonthlyLogView({
                   onSendToToday={onSendToToday}
                   onDelete={onDelete}
                   onNavigate={onNavigate}
-                  canMoveUp={canMoveEntry(entry, 'up')}
-                  canMoveDown={canMoveEntry(entry, 'down')}
-                  onMoveUp={() => moveEntry(entry, 'up')}
-                  onMoveDown={() => moveEntry(entry, 'down')}
                   dragProps={getDragProps(entry)}
                 />
               ))}

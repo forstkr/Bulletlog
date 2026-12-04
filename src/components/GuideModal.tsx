@@ -405,7 +405,7 @@ export function GuideModal({ isOpen, onClose }: GuideModalProps) {
                       <MonoBadge>순서 변경</MonoBadge>
                     </span>
                     <span>
-                      PC에서는 항목 드래그 앤 드롭 또는 <MonoBadge>Alt + ↑↓</MonoBadge>, 모바일에서는 <MonoBadge>⋯</MonoBadge> 메뉴의 <MonoBadge>↑</MonoBadge> <MonoBadge>↓</MonoBadge> 버튼으로 순서 조정
+                      항목 우측 핸들(⋮⋮)을 드래그해 순서를 바꾸고, 드래그 중 오른쪽·왼쪽으로 살짝 밀어 그룹화·해제
                     </span>
                   </li>
                   <li className="flex items-start gap-2.5">
@@ -413,7 +413,7 @@ export function GuideModal({ isOpen, onClose }: GuideModalProps) {
                       <MonoBadge>⋯</MonoBadge>
                     </span>
                     <span>
-                      항목 우측 <MonoBadge>⋯</MonoBadge> 메뉴를 열면 중요·들여쓰기·순서 이동·미루기(<MonoBadge>&gt;</MonoBadge>)·스케줄(<MonoBadge>&lt;</MonoBadge>)·안 함(취소선)·수정·삭제 등 모든 기능을 한눈에 조작
+                      항목 우측 <MonoBadge>⋯</MonoBadge> 메뉴를 열면 중요·들여쓰기·미루기(<MonoBadge>&gt;</MonoBadge>)·스케줄(<MonoBadge>&lt;</MonoBadge>)·안 함(취소선)·수정·삭제 등 모든 기능을 한눈에 조작
                     </span>
                   </li>
                   <li className="flex items-start gap-2.5">
