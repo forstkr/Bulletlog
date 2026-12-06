@@ -97,6 +97,7 @@ export function EntryRow({
   const [trayOpen, setTrayOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<ActivePanel>('none');
   const isComposingRef = useRef(false);
+  const isSubmittingEditRef = useRef(false);
   const editInputRef = useRef<HTMLInputElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
 
@@ -136,6 +137,7 @@ export function EntryRow({
       entry.type === 'event' && entry.eventTime
         ? `${entry.eventTime} ${entry.content}`
         : entry.content;
+    isSubmittingEditRef.current = false;
     setEditValue(initial);
     setEditType(entry.type);
     setActivePanel('none');
@@ -144,14 +146,34 @@ export function EntryRow({
   };
 
   const commitEdit = async () => {
+    if (isSubmittingEditRef.current) return;
+
     const trimmed = editValue.trim();
-    if (trimmed) {
-      await onUpdateText(entry, trimmed, editType);
+    if (!trimmed) {
+      setIsEditing(false);
+      return;
     }
+
+    const initialText =
+      entry.type === 'event' && entry.eventTime
+        ? `${entry.eventTime} ${entry.content}`
+        : entry.content;
+    if (trimmed === initialText.trim() && editType === entry.type) {
+      setIsEditing(false);
+      return;
+    }
+
+    isSubmittingEditRef.current = true;
     setIsEditing(false);
+    try {
+      await onUpdateText(entry, trimmed, editType);
+    } finally {
+      isSubmittingEditRef.current = false;
+    }
   };
 
   const cancelEdit = () => {
+    isSubmittingEditRef.current = false;
     setIsEditing(false);
   };
 
