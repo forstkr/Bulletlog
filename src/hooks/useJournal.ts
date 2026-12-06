@@ -18,6 +18,7 @@ import type {
   JournalEntryPatch,
   LogScope,
 } from '../types/journal';
+import { CalendarSyncQueue } from '../utils/calendarSyncQueue';
 import { getTodayKey } from '../utils/date';
 import {
   compareEntriesByOrder,
@@ -227,7 +228,143 @@ export function useJournal(enabled = true) {
 
   const hasLoadedSnapshotRef = useRef(false);
   const calendarSyncInFlightRef = useRef(false);
-  const pushingEventIdsRef = useRef<Set<string>>(new Set());
+  const lastKnownGoogleIdByEntryRef = useRef<Map<string, string>>(new Map());
+  const lastSyncedEventSigByEntryRef = useRef<Map<string, string>>(new Map());
+  const recentlyReplacedGoogleIdsRef = useRef<Map<string, number>>(new Map());
+
+  const performQueuedCalendarUpsert = useCallback(async (entryId: string) => {
+    if (!googleCalendarService.isConfigured()) return;
+
+    const current = entriesRef.current.find((item) => item.id === entryId);
+    if (
+      !current ||
+      current.type !== 'event' ||
+      !isFullDateKey(current.dateKey)
+    ) {
+      return;
+    }
+
+    const existingGoogleEventId =
+      current.googleEventId?.trim() ||
+      lastKnownGoogleIdByEntryRef.current.get(entryId)?.trim() ||
+      null;
+    const targetSig = makeEventSignature(
+      current.dateKey,
+      current.eventTime,
+      current.content
+    );
+
+    if (
+      existingGoogleEventId &&
+      lastSyncedEventSigByEntryRef.current.get(entryId) === targetSig
+    ) {
+      return;
+    }
+
+    const payloadEntry: JournalEntry = existingGoogleEventId
+      ? { ...current, googleEventId: existingGoogleEventId }
+      : current;
+
+    try {
+      const calResult = existingGoogleEventId
+        ? await googleCalendarService.updateEvent(payloadEntry)
+        : await googleCalendarService.createEvent(payloadEntry);
+
+      lastKnownGoogleIdByEntryRef.current.set(entryId, calResult.googleEventId);
+      lastSyncedEventSigByEntryRef.current.set(entryId, targetSig);
+
+      if (
+        existingGoogleEventId &&
+        normalizeGoogleEventId(existingGoogleEventId) !==
+          normalizeGoogleEventId(calResult.googleEventId)
+      ) {
+        recentlyReplacedGoogleIdsRef.current.set(
+          normalizeGoogleEventId(existingGoogleEventId),
+          Date.now()
+        );
+      }
+
+      const latestAfterCall = entriesRef.current.find(
+        (item) => item.id === entryId
+      );
+      if (latestAfterCall && latestAfterCall.type === 'event') {
+        const idPatch: JournalEntryPatch = {
+          googleEventId: calResult.googleEventId,
+          googleUpdatedAt: calResult.googleUpdatedAt,
+        };
+        entriesRef.current = entriesRef.current.map((item) =>
+          item.id === entryId ? { ...item, ...idPatch } : item
+        );
+        await journalRepository.updateEntry(entryId, idPatch);
+      }
+    } catch (err) {
+      if (err instanceof CalendarAuthError) {
+        return;
+      }
+      console.error(
+        existingGoogleEventId
+          ? 'Google Calendar updateEvent failed:'
+          : 'Google Calendar createEvent failed:',
+        err
+      );
+      setSyncError(
+        existingGoogleEventId
+          ? '수정은 저장되었지만 구글 캘린더 반영에 실패했습니다.'
+          : '일정은 저장되었지만 구글 캘린더 반영에 실패했습니다.'
+      );
+    }
+  }, []);
+
+  const performQueuedCalendarDelete = useCallback(
+    async (entryId: string, fallbackGoogleEventId: string | null) => {
+      const googleEventId =
+        lastKnownGoogleIdByEntryRef.current.get(entryId)?.trim() ||
+        fallbackGoogleEventId?.trim() ||
+        null;
+
+      lastKnownGoogleIdByEntryRef.current.delete(entryId);
+      lastSyncedEventSigByEntryRef.current.delete(entryId);
+
+      if (!googleEventId || !googleCalendarService.isConfigured()) {
+        return;
+      }
+
+      const targetNormId = normalizeGoogleEventId(googleEventId);
+      const hasRemainingDuplicate = entriesRef.current.some(
+        (item) =>
+          item.id !== entryId &&
+          item.googleEventId &&
+          normalizeGoogleEventId(item.googleEventId) === targetNormId
+      );
+
+      if (hasRemainingDuplicate) {
+        return;
+      }
+
+      try {
+        await googleCalendarService.deleteEvent(googleEventId);
+        recentlyReplacedGoogleIdsRef.current.set(targetNormId, Date.now());
+      } catch (calErr) {
+        if (calErr instanceof CalendarAuthError) return;
+        console.error('Google Calendar deleteEvent failed:', calErr);
+        setSyncError('구글 캘린더 일정 삭제에 실패했습니다.');
+      }
+    },
+    []
+  );
+
+  const calendarQueueRef = useRef<CalendarSyncQueue | null>(null);
+  if (!calendarQueueRef.current) {
+    calendarQueueRef.current = new CalendarSyncQueue({
+      onUpsert: performQueuedCalendarUpsert,
+      onDelete: performQueuedCalendarDelete,
+    });
+  } else {
+    calendarQueueRef.current.setHandlers({
+      onUpsert: performQueuedCalendarUpsert,
+      onDelete: performQueuedCalendarDelete,
+    });
+  }
 
   // Synchronously treat as loading whenever enabled is true and snapshot hasn't arrived yet
   const isLoading = enabled && !hasLoadedSnapshot;
@@ -235,6 +372,9 @@ export function useJournal(enabled = true) {
   useEffect(() => {
     if (!enabled) {
       hasLoadedSnapshotRef.current = false;
+      lastKnownGoogleIdByEntryRef.current.clear();
+      lastSyncedEventSigByEntryRef.current.clear();
+      recentlyReplacedGoogleIdsRef.current.clear();
       setHasLoadedSnapshot(false);
       setEntries([]);
       setSyncError(null);
@@ -276,7 +416,7 @@ export function useJournal(enabled = true) {
   }, [enabled]);
 
   /**
-   * Outbound helper: syncs a newly created ○ event entry to Google Calendar if configured.
+   * Outbound helper: enqueues a newly created ○ event entry to Google Calendar if configured.
    */
   const pushCreatedEventToCalendar = useCallback(async (entry: JournalEntry) => {
     if (
@@ -287,22 +427,7 @@ export function useJournal(enabled = true) {
       return;
     }
 
-    pushingEventIdsRef.current.add(entry.id);
-    try {
-      const result = await googleCalendarService.createEvent(entry);
-      await journalRepository.updateEntry(entry.id, {
-        googleEventId: result.googleEventId,
-        googleUpdatedAt: result.googleUpdatedAt,
-      });
-    } catch (err) {
-      if (err instanceof CalendarAuthError) {
-        return;
-      }
-      console.error('Google Calendar createEvent failed:', err);
-      setSyncError('일정은 저장되었지만 구글 캘린더 반영에 실패했습니다.');
-    } finally {
-      pushingEventIdsRef.current.delete(entry.id);
-    }
+    await calendarQueueRef.current!.enqueueUpsert(entry.id);
   }, []);
 
   const createEntry = useCallback(
@@ -558,7 +683,10 @@ export function useJournal(enabled = true) {
       const trimmed = rawText.trim();
       if (!trimmed) return;
 
-      const effectiveType = nextType ?? entry.type;
+      const latestEntry =
+        entriesRef.current.find((item) => item.id === entry.id) ?? entry;
+
+      const effectiveType = nextType ?? latestEntry.type;
       let content = trimmed;
       let eventTime: string | null = null;
 
@@ -570,27 +698,39 @@ export function useJournal(enabled = true) {
 
       if (!content) return;
 
-      const wasEvent = entry.type === 'event';
+      const currentEventTime =
+        latestEntry.type === 'event' ? (latestEntry.eventTime ?? null) : null;
+      const nextEventTime = effectiveType === 'event' ? eventTime : null;
+      if (
+        effectiveType === latestEntry.type &&
+        content === latestEntry.content &&
+        nextEventTime === currentEventTime
+      ) {
+        return;
+      }
+
+      const wasEvent = latestEntry.type === 'event';
       const isNowEvent = effectiveType === 'event';
       const changedFromEvent = wasEvent && !isNowEvent;
-      const changedToTask = entry.type !== 'task' && effectiveType === 'task';
-      const changedType = entry.type !== effectiveType;
+      const changedToTask =
+        latestEntry.type !== 'task' && effectiveType === 'task';
+      const changedType = latestEntry.type !== effectiveType;
       const linked = changedType
-        ? findLinkedCounterpart(entriesRef.current, entry)
+        ? findLinkedCounterpart(entriesRef.current, latestEntry)
         : undefined;
 
       const nextStatus =
         effectiveType === 'task'
           ? changedToTask
             ? 'open'
-            : entry.status
+            : latestEntry.status
           : 'open';
 
       try {
         const entryPatch: JournalEntryPatch = {
           type: effectiveType,
           content,
-          eventTime: isNowEvent ? eventTime : null,
+          eventTime: nextEventTime,
           status: nextStatus,
           ...(changedType ? { migratedToId: null, sourceMonthlyId: null } : {}),
           ...(changedFromEvent
@@ -598,7 +738,7 @@ export function useJournal(enabled = true) {
             : {}),
         };
 
-        await journalRepository.updateEntry(entry.id, entryPatch);
+        await journalRepository.updateEntry(latestEntry.id, entryPatch);
 
         if (changedType && linked) {
           const linkedPatch: JournalEntryPatch =
@@ -608,7 +748,7 @@ export function useJournal(enabled = true) {
           await journalRepository.updateEntry(linked.id, linkedPatch);
 
           entriesRef.current = entriesRef.current.map((item) => {
-            if (item.id === entry.id) {
+            if (item.id === latestEntry.id) {
               return { ...item, ...entryPatch };
             }
             if (item.id === linked.id) {
@@ -616,66 +756,28 @@ export function useJournal(enabled = true) {
             }
             return item;
           });
+        } else {
+          entriesRef.current = entriesRef.current.map((item) =>
+            item.id === latestEntry.id ? { ...item, ...entryPatch } : item
+          );
         }
 
-        // If changed from ○ event -> task/note, remove Google Calendar event (unless shared by a duplicate)
-        if (
-          changedFromEvent &&
-          entry.googleEventId &&
-          googleCalendarService.isConfigured()
-        ) {
-          const targetNormId = normalizeGoogleEventId(entry.googleEventId);
-          const hasRemainingDuplicate = entriesRef.current.some(
-            (item) =>
-              item.id !== entry.id &&
-              item.googleEventId &&
-              normalizeGoogleEventId(item.googleEventId) === targetNormId
+        // If changed from ○ event -> task/note, enqueue serialized Google Calendar removal
+        if (changedFromEvent && googleCalendarService.isConfigured()) {
+          void calendarQueueRef.current!.enqueueDelete(
+            latestEntry.id,
+            latestEntry.googleEventId ?? null
           );
-
-          if (!hasRemainingDuplicate) {
-            try {
-              await googleCalendarService.deleteEvent(entry.googleEventId);
-            } catch (calErr) {
-              if (calErr instanceof CalendarAuthError) return;
-              console.error('Google Calendar deleteEvent failed:', calErr);
-              setSyncError(
-                '수정은 저장되었지만 구글 캘린더 일정 삭제에 실패했습니다.'
-              );
-            }
-          }
           return;
         }
 
-        // Outbound Google Calendar update (or create if newly changed to event / previously unsynced)
+        // Enqueue serialized, non-blocking outbound Google Calendar update/create
         if (
           isNowEvent &&
-          isFullDateKey(entry.dateKey) &&
+          isFullDateKey(latestEntry.dateKey) &&
           googleCalendarService.isConfigured()
         ) {
-          const updatedEntry: JournalEntry = {
-            ...entry,
-            type: effectiveType,
-            content,
-            eventTime,
-          };
-
-          pushingEventIdsRef.current.add(entry.id);
-          try {
-            const calResult = entry.googleEventId
-              ? await googleCalendarService.updateEvent(updatedEntry)
-              : await googleCalendarService.createEvent(updatedEntry);
-
-            await journalRepository.updateEntry(entry.id, {
-              googleEventId: calResult.googleEventId,
-              googleUpdatedAt: calResult.googleUpdatedAt,
-            });
-          } catch (calErr) {
-            if (calErr instanceof CalendarAuthError) return;
-            console.error('Google Calendar updateEvent failed:', calErr);
-            setSyncError('수정은 저장되었지만 구글 캘린더 반영에 실패했습니다.');
-          } finally {
-            pushingEventIdsRef.current.delete(entry.id);
-          }
+          void calendarQueueRef.current!.enqueueUpsert(latestEntry.id);
         }
       } catch {
         setSyncError('항목 수정에 실패했습니다.');
@@ -1222,31 +1324,17 @@ export function useJournal(enabled = true) {
 
     try {
       await journalRepository.deleteEntry(id);
+      entriesRef.current = entriesRef.current.filter((item) => item.id !== id);
 
-      // Outbound Google Calendar DELETE only when no other local entry shares this googleEventId
       if (
         target &&
         target.type === 'event' &&
-        target.googleEventId &&
         googleCalendarService.isConfigured()
       ) {
-        const targetNormId = normalizeGoogleEventId(target.googleEventId);
-        const hasRemainingDuplicate = entriesRef.current.some(
-          (item) =>
-            item.id !== id &&
-            item.googleEventId &&
-            normalizeGoogleEventId(item.googleEventId) === targetNormId
+        void calendarQueueRef.current!.enqueueDelete(
+          id,
+          target.googleEventId ?? null
         );
-
-        if (!hasRemainingDuplicate) {
-          try {
-            await googleCalendarService.deleteEvent(target.googleEventId);
-          } catch (calErr) {
-            if (calErr instanceof CalendarAuthError) return;
-            console.error('Google Calendar deleteEvent failed:', calErr);
-            setSyncError('항목은 삭제되었지만 구글 캘린더 일정 삭제에 실패했습니다.');
-          }
-        }
       }
     } catch {
       setSyncError('항목 삭제에 실패했습니다.');
@@ -1266,6 +1354,7 @@ export function useJournal(enabled = true) {
 
       try {
         await journalRepository.addEntry(restored);
+        entriesRef.current = [...entriesRef.current, restored];
         void pushCreatedEventToCalendar(restored);
       } catch {
         setSyncError('항목 복원에 실패했습니다.');
@@ -1276,9 +1365,10 @@ export function useJournal(enabled = true) {
 
   /**
    * Bidirectional Sync:
-   * 1) Fetch Google Calendar events (±2 months) via `list` and merge into Firestore
+   * 1) Wait for any in-flight outbound calendar mutations so we never race against them.
+   * 2) Fetch Google Calendar events (±2 months) via `list` and merge into Firestore
    *    deduplicating by normalized googleEventId (and unlinked same-signature fallback).
-   * 2) Push any remaining local ○ events missing googleEventId via Apps Script `create`.
+   * 3) Push any remaining local ○ events missing googleEventId via the serialized queue.
    */
   const syncFromGoogleCalendar = useCallback(async (): Promise<CalendarSyncResult> => {
     if (
@@ -1309,10 +1399,40 @@ export function useJournal(enabled = true) {
     setIsCalendarSyncing(true);
 
     try {
-      const syncRefDate = new Date();
-      const remoteEvents = await googleCalendarService.listRecentEvents(
+      const queue = calendarQueueRef.current!;
+      await queue.waitForAllIdle();
+
+      let syncRefDate = new Date();
+      let syncStartEpoch = queue.getEpoch();
+      let remoteEvents = await googleCalendarService.listRecentEvents(
         syncRefDate
       );
+
+      // If an outbound event mutation happened while `list` was in flight, wait and re-fetch once
+      if (queue.getEpoch() !== syncStartEpoch) {
+        await queue.waitForAllIdle();
+        syncRefDate = new Date();
+        syncStartEpoch = queue.getEpoch();
+        remoteEvents = await googleCalendarService.listRecentEvents(syncRefDate);
+        if (queue.getEpoch() !== syncStartEpoch) {
+          return {
+            status: 'ok',
+            createdCount: 0,
+            updatedCount: 0,
+            pushedCount: 0,
+            deletedCount: 0,
+          };
+        }
+      }
+
+      // Prune expired entries from recentlyReplacedGoogleIdsRef (2-minute TTL)
+      const nowMs = Date.now();
+      for (const [oldId, ts] of recentlyReplacedGoogleIdsRef.current.entries()) {
+        if (nowMs - ts > 120_000) {
+          recentlyReplacedGoogleIdsRef.current.delete(oldId);
+        }
+      }
+
       const minSyncDateKey = format(
         startOfMonth(subMonths(syncRefDate, 2)),
         'yyyy-MM-dd'
@@ -1360,7 +1480,7 @@ export function useJournal(enabled = true) {
           item.type === 'event' &&
           isFullDateKey(item.dateKey) &&
           item.status === 'open' &&
-          !pushingEventIdsRef.current.has(item.id)
+          !queue.hasInFlight(item.id)
         ) {
           const sig = makeEventSignature(
             item.dateKey,
@@ -1385,6 +1505,14 @@ export function useJournal(enabled = true) {
           byGoogleId.get(remote.googleEventId.trim()) ??
           byGoogleId.get(normalizedRemoteId);
 
+        // Skip stale remote IDs that were just replaced/deleted locally
+        if (
+          !existing &&
+          recentlyReplacedGoogleIdsRef.current.has(normalizedRemoteId)
+        ) {
+          continue;
+        }
+
         // Fallback: if an unlinked or stale-ID local event matches exact dateKey + time + title, update its ID instead of duplicating
         if (!existing) {
           const sig = makeEventSignature(
@@ -1396,15 +1524,23 @@ export function useJournal(enabled = true) {
           const matched = candidates?.find((c) => !linkedLocalIds.has(c.id));
           if (matched) {
             linkedLocalIds.add(matched.id);
-            await journalRepository.updateEntry(matched.id, {
-              googleEventId: remote.googleEventId,
-              googleUpdatedAt: remote.googleUpdatedAt,
-            });
-            const linkedEntry: JournalEntry = {
-              ...matched,
+            const idPatch: JournalEntryPatch = {
               googleEventId: remote.googleEventId,
               googleUpdatedAt: remote.googleUpdatedAt,
             };
+            await journalRepository.updateEntry(matched.id, idPatch);
+            const linkedEntry: JournalEntry = {
+              ...matched,
+              ...idPatch,
+            };
+            entriesRef.current = entriesRef.current.map((item) =>
+              item.id === matched.id ? linkedEntry : item
+            );
+            lastKnownGoogleIdByEntryRef.current.set(
+              matched.id,
+              remote.googleEventId
+            );
+            lastSyncedEventSigByEntryRef.current.set(matched.id, sig);
             registerGoogleId(remote.googleEventId, linkedEntry);
             continue;
           }
@@ -1456,6 +1592,14 @@ export function useJournal(enabled = true) {
 
           await journalRepository.addEntry(created);
           entriesRef.current = [...entriesRef.current, created];
+          lastKnownGoogleIdByEntryRef.current.set(
+            created.id,
+            remote.googleEventId
+          );
+          lastSyncedEventSigByEntryRef.current.set(
+            created.id,
+            makeEventSignature(remote.dateKey, remote.eventTime, remote.content)
+          );
           registerGoogleId(remote.googleEventId, created);
           createdCount += 1;
           continue;
@@ -1474,7 +1618,7 @@ export function useJournal(enabled = true) {
 
         const needsCanonicalId = existing.googleEventId !== remote.googleEventId;
 
-        if (isRemoteNewer || needsCanonicalId) {
+        if (isRemoteNewer) {
           const hasChanges =
             needsCanonicalId ||
             existing.content !== remote.content ||
@@ -1483,17 +1627,44 @@ export function useJournal(enabled = true) {
             (existing.googleUpdatedAt ?? null) !== remote.googleUpdatedAt;
 
           if (hasChanges) {
-            await journalRepository.updateEntry(existing.id, {
+            const remotePatch: JournalEntryPatch = {
               content: remote.content,
               dateKey: remote.dateKey,
               eventTime: remote.eventTime,
               googleEventId: remote.googleEventId,
               googleUpdatedAt: remote.googleUpdatedAt,
-            });
-            if (isRemoteNewer) {
-              updatedCount += 1;
-            }
+            };
+            await journalRepository.updateEntry(existing.id, remotePatch);
+            entriesRef.current = entriesRef.current.map((item) =>
+              item.id === existing.id ? { ...item, ...remotePatch } : item
+            );
+            lastKnownGoogleIdByEntryRef.current.set(
+              existing.id,
+              remote.googleEventId
+            );
+            lastSyncedEventSigByEntryRef.current.set(
+              existing.id,
+              makeEventSignature(
+                remote.dateKey,
+                remote.eventTime,
+                remote.content
+              )
+            );
+            updatedCount += 1;
           }
+        } else if (needsCanonicalId) {
+          // Only canonicalize the ID without overwriting newer local edits
+          const idOnlyPatch: JournalEntryPatch = {
+            googleEventId: remote.googleEventId,
+          };
+          await journalRepository.updateEntry(existing.id, idOnlyPatch);
+          entriesRef.current = entriesRef.current.map((item) =>
+            item.id === existing.id ? { ...item, ...idOnlyPatch } : item
+          );
+          lastKnownGoogleIdByEntryRef.current.set(
+            existing.id,
+            remote.googleEventId
+          );
         }
       }
 
@@ -1506,12 +1677,14 @@ export function useJournal(enabled = true) {
           item.status === 'open' &&
           Boolean(item.googleEventId && item.googleEventId.trim()) &&
           !linkedLocalIds.has(item.id) &&
-          !pushingEventIdsRef.current.has(item.id) &&
+          !queue.hasInFlight(item.id) &&
           item.dateKey >= minSyncDateKey &&
           item.dateKey <= maxSyncDateKey &&
           !remoteIdSet.has(normalizeGoogleEventId(item.googleEventId!))
         ) {
           await journalRepository.deleteEntry(item.id);
+          lastKnownGoogleIdByEntryRef.current.delete(item.id);
+          lastSyncedEventSigByEntryRef.current.delete(item.id);
           deletedIds.add(item.id);
           deletedCount += 1;
         }
@@ -1523,7 +1696,7 @@ export function useJournal(enabled = true) {
         );
       }
 
-      // Push remaining local ○ events that still have no googleEventId
+      // Push remaining local ○ events that still have no googleEventId via the serialized queue
       for (const item of currentEntries) {
         if (
           !deletedIds.has(item.id) &&
@@ -1532,19 +1705,12 @@ export function useJournal(enabled = true) {
           item.status === 'open' &&
           !item.googleEventId &&
           !linkedLocalIds.has(item.id) &&
-          !pushingEventIdsRef.current.has(item.id)
+          !queue.hasInFlight(item.id)
         ) {
-          const result = await googleCalendarService.createEvent(item);
-          await journalRepository.updateEntry(item.id, {
-            googleEventId: result.googleEventId,
-            googleUpdatedAt: result.googleUpdatedAt,
-          });
-          registerGoogleId(result.googleEventId, {
-            ...item,
-            googleEventId: result.googleEventId,
-            googleUpdatedAt: result.googleUpdatedAt,
-          });
-          pushedCount += 1;
+          await queue.enqueueUpsert(item.id);
+          if (lastKnownGoogleIdByEntryRef.current.has(item.id)) {
+            pushedCount += 1;
+          }
         }
       }
 

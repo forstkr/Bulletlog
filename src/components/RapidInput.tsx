@@ -45,6 +45,7 @@ export function RapidInput({
   const [indent, setIndent] = useState<0 | 1>(0);
   const [text, setText] = useState('');
   const isComposingRef = useRef(false);
+  const isSubmittingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const parsedEventPreview =
@@ -70,6 +71,8 @@ export function RapidInput({
   };
 
   const handleSubmit = async () => {
+    if (isSubmittingRef.current) return;
+
     const trimmed = text.trim();
     if (!trimmed) return;
 
@@ -83,11 +86,17 @@ export function RapidInput({
 
     if (!effectiveText) return;
 
-    await onSubmit(effectiveType, effectiveText, effectivePriority, indent);
+    isSubmittingRef.current = true;
+    const currentIndent = indent;
     setText('');
     setPriority(false);
     setIndent(0);
-    inputRef.current?.focus();
+    try {
+      await onSubmit(effectiveType, effectiveText, effectivePriority, currentIndent);
+    } finally {
+      isSubmittingRef.current = false;
+      inputRef.current?.focus();
+    }
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
