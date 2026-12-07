@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,14 +67,15 @@ private val ColorRed600 = Color(0xFFDC2626)
 class BulletlogGlanceWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = WidgetCacheStore.read(context)
+        val initialSnapshot = WidgetCacheStore.readAndEmit(context)
         val todayKey = WidgetCacheStore.todayDateKey()
-        if (snapshot.signedIn && snapshot.dateKey != todayKey) {
+        if (initialSnapshot.signedIn && initialSnapshot.dateKey != todayKey) {
             WidgetSyncWorker.enqueueImmediate(context)
         }
 
         provideContent {
-            BulletlogWidgetContent(snapshot = snapshot)
+            val liveSnapshot by WidgetCacheStore.snapshotFlow.collectAsState()
+            BulletlogWidgetContent(snapshot = liveSnapshot ?: initialSnapshot)
         }
     }
 }
@@ -210,7 +213,10 @@ private fun BulletlogWidgetContent(
                 LazyColumn(
                     modifier = GlanceModifier.defaultWeight().fillMaxWidth(),
                 ) {
-                    items(sortedItems) { item ->
+                    items(
+                        items = sortedItems,
+                        itemId = { item -> stablePositiveItemId(item.entry.id) },
+                    ) { item ->
                         WidgetEntryRow(
                             item = item,
                             openWebIntent = openWebIntent,
@@ -326,6 +332,15 @@ private fun resolveGlyph(entry: JournalEntry): String {
             else -> "•"
         }
     }
+}
+
+private fun stablePositiveItemId(id: String): Long {
+    var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+    for (ch in id) {
+        hash = hash xor ch.code.toLong()
+        hash *= 1099511628211L
+    }
+    return hash and Long.MAX_VALUE
 }
 
 private fun createOpenWebIntent(): Intent {

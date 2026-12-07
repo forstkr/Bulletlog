@@ -3,6 +3,9 @@ package com.forstkr.bulletlog.widget.data
 import android.content.Context
 import com.forstkr.bulletlog.widget.model.EntryBlockSorter
 import com.forstkr.bulletlog.widget.model.JournalEntry
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
@@ -21,6 +24,9 @@ data class WidgetSnapshot(
 object WidgetCacheStore {
     private const val PREFS_NAME = "bulletlog_widget_cache"
     private const val KEY_SNAPSHOT = "snapshot_json"
+
+    private val _snapshotFlow = MutableStateFlow<WidgetSnapshot?>(null)
+    val snapshotFlow: StateFlow<WidgetSnapshot?> = _snapshotFlow.asStateFlow()
 
     fun todayDateKey(): String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
 
@@ -103,6 +109,12 @@ object WidgetCacheStore {
         }
     }
 
+    fun readAndEmit(context: Context): WidgetSnapshot {
+        val snapshot = read(context)
+        _snapshotFlow.value = snapshot
+        return snapshot
+    }
+
     fun write(context: Context, snapshot: WidgetSnapshot) {
         val arr = JSONArray()
         for (entry in snapshot.entries) {
@@ -139,7 +151,9 @@ object WidgetCacheStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SNAPSHOT, root.toString())
-            .apply()
+            .commit()
+
+        _snapshotFlow.value = snapshot
     }
 
     fun applyOptimisticToggle(context: Context, entryId: String): WidgetSnapshot {
