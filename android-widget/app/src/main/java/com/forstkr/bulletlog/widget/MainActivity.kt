@@ -139,8 +139,15 @@ class MainActivity : ComponentActivity() {
                     } catch (e: GetCredentialCancellationException) {
                         isBusy = false
                         return@launch
-                    } catch (_: GetCredentialException) {
-                        signInWithWebOAuth(auth)
+                    } catch (credErr: GetCredentialException) {
+                        try {
+                            signInWithWebOAuth(auth)
+                        } catch (oauthErr: Exception) {
+                            throw IllegalStateException(
+                                "${oauthErr.localizedMessage ?: oauthErr.javaClass.simpleName} (1차: ${credErr.type})",
+                                oauthErr
+                            )
+                        }
                     }
                 } else {
                     signInWithWebOAuth(auth)
