@@ -41,7 +41,14 @@ fun readGoogleServices(): Map<String, String> {
         val clientInfo = targetClient?.get("client_info") as? Map<String, Any?>
         val apiKeys = targetClient?.get("api_key") as? List<Map<String, Any?>>
         val oauthClients = targetClient?.get("oauth_client") as? List<Map<String, Any?>>
+        val services = targetClient?.get("services") as? Map<String, Any?>
+        val appInvite = services?.get("appinvite_service") as? Map<String, Any?>
+        val otherPlatformClients =
+            appInvite?.get("other_platform_oauth_client") as? List<Map<String, Any?>>
+
         val webOauthClient = oauthClients?.firstOrNull { oc ->
+            (oc["client_type"] as? Number)?.toInt() == 3
+        } ?: otherPlatformClients?.firstOrNull { oc ->
             (oc["client_type"] as? Number)?.toInt() == 3
         }
 
@@ -81,8 +88,8 @@ android {
         applicationId = "com.forstkr.bulletlog.widget"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         buildConfigField(
             "String",
@@ -178,6 +185,7 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.glance:glance-material3:1.1.1")
 
+    implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")

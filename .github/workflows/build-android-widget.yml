@@ -44,16 +44,47 @@ jobs:
                 ;;
             esac
             echo "Loaded google-services.json from secret."
+            python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          try:
+              with open("android-widget/app/google-services.json") as f:
+                  data = json.load(f)
+              clients = data.get("client", [])
+              target = next(
+                  (c for c in clients if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.forstkr.bulletlog.widget"),
+                  clients[0] if clients else {},
+              )
+              pkg = target.get("client_info", {}).get("android_client_info", {}).get("package_name", "unknown")
+              oauth = target.get("oauth_client", []) or []
+              other = target.get("services", {}).get("appinvite_service", {}).get("other_platform_oauth_client", []) or []
+              has_web = any(o.get("client_type") == 3 for o in oauth + other)
+              has_android_oauth = any(o.get("client_type") == 1 for o in oauth)
+              print("### google-services.json 확인")
+              print(f"- Package: `{pkg}`")
+              print(f"- Android OAuth client (SHA-1 포함): `{has_android_oauth}`")
+              print(f"- Web OAuth client (Credential Manager용): `{has_web}`")
+          except Exception as e:
+              print(f"### google-services.json 파싱 실패: `{e}`")
+          PY
           fi
 
       - name: Prepare optional release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/release.jks
             echo "ANDROID_KEYSTORE_PATH=/tmp/release.jks" >> "$GITHUB_ENV"
             echo "HAS_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
+            {
+              echo ""
+              echo "### APK 서명 인증서 공개 지문 (Firebase 콘솔 등록용)"
+              echo '```'
+              keytool -list -v -keystore /tmp/release.jks -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" | grep -E "^\s*(SHA1|SHA256):"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "HAS_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
           fi
