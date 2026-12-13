@@ -44,6 +44,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.forstkr.bulletlog.widget.BuildConfig
 import com.forstkr.bulletlog.widget.MainActivity
+import com.forstkr.bulletlog.widget.QuickAddActivity
 import com.forstkr.bulletlog.widget.R
 import com.forstkr.bulletlog.widget.data.BulletlogRepository
 import com.forstkr.bulletlog.widget.data.WidgetCacheStore
@@ -127,6 +128,25 @@ private fun BulletlogWidgetContent(
                         maxLines = 1,
                     )
                 }
+            }
+
+            if (snapshot.signedIn) {
+                Box(
+                    modifier = GlanceModifier
+                        .size(30.dp)
+                        .clickable(actionStartActivity<QuickAddActivity>()),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+",
+                        style = TextStyle(
+                            color = ColorProvider(ColorZinc900),
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                }
+                Spacer(modifier = GlanceModifier.width(2.dp))
             }
 
             Box(
