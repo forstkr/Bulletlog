@@ -23,6 +23,16 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".QuickAddActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.BulletlogWidget.QuickAdd"
+            android:windowSoftInputMode="adjustResize|stateAlwaysVisible" />
+
         <receiver
             android:name=".widget.BulletlogWidgetReceiver"
             android:exported="true"

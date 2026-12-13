@@ -4,12 +4,19 @@ import android.content.Context
 import androidx.glance.appwidget.updateAll
 import com.forstkr.bulletlog.widget.model.EntryBlockSorter
 import com.forstkr.bulletlog.widget.model.JournalEntry
+import com.forstkr.bulletlog.widget.model.RapidInputParser
 import com.forstkr.bulletlog.widget.widget.BulletlogGlanceWidget
 import com.google.firebase.firestore.DocumentSnapshot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 object BulletlogRepository {
     private const val COLLECTION_ENTRIES = "entries"
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun parseDocument(doc: DocumentSnapshot): JournalEntry? {
         if (!doc.exists()) return null
@@ -171,6 +178,158 @@ object BulletlogRepository {
         }
 
         BulletlogGlanceWidget().updateAll(context)
+    }
+
+    /**
+     * Applies an immediate optimistic update to the widget cache and persists
+     * the new daily entry to Firestore (and Google Calendar for events) in a
+     * process-scoped coroutine so QuickAddActivity can finish() immediately.
+     */
+    fun createTodayEntryAsync(
+        context: Context,
+        type: String,
+        rawText: String,
+        priority: Boolean,
+    ): Boolean {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return false
+
+        val detected = RapidInputParser.detectRapidPrefix(trimmed)
+        val effectiveType = detected.detectedType ?: type
+        val effectivePriority = detected.detectedPriority || priority
+        val effectiveText = if (detected.detectedType != null) {
+            detected.remainingText.trim()
+        } else {
+            trimmed
+        }
+        if (effectiveText.isEmpty()) return false
+
+        val parsedContent: String
+        val parsedEventTime: String?
+        if (effectiveType == "event") {
+            val parsed = RapidInputParser.parseEventTimeAndContent(effectiveText)
+            parsedContent = parsed.content.take(2000)
+            parsedEventTime = parsed.eventTime
+        } else {
+            parsedContent = effectiveText.take(2000)
+            parsedEventTime = null
+        }
+        if (parsedContent.isEmpty()) return false
+
+        val appContext = context.applicationContext
+        val todayKey = WidgetCacheStore.todayDateKey()
+        val existingSnapshot = WidgetCacheStore.read(appContext)
+        val baseEntries = if (existingSnapshot.dateKey == todayKey && existingSnapshot.signedIn) {
+            existingSnapshot.entries
+        } else {
+            emptyList()
+        }
+
+        val plan = RapidInputParser.computeInsertOrderPlan(baseEntries, effectiveType)
+        val now = System.currentTimeMillis()
+        val newEntry = JournalEntry(
+            id = UUID.randomUUID().toString(),
+            scope = "daily",
+            dateKey = todayKey,
+            type = effectiveType,
+            status = "open",
+            content = parsedContent,
+            priority = effectivePriority,
+            indent = 0,
+            eventTime = parsedEventTime,
+            order = plan.order,
+            migratedToId = null,
+            sourceMonthlyId = null,
+            createdAt = now,
+            updatedAt = now,
+        )
+
+        val shiftMap = plan.shifts.associate { it.id to it.nextOrder }
+        val shiftedEntries = baseEntries.map { item ->
+            val shiftedOrder = shiftMap[item.id]
+            if (shiftedOrder != null) item.copy(order = shiftedOrder, updatedAt = now) else item
+        }
+        val optimisticSnapshot = existingSnapshot.copy(
+            dateKey = todayKey,
+            entries = shiftedEntries + newEntry,
+            signedIn = true,
+            errorMessage = null,
+        )
+        WidgetCacheStore.write(appContext, optimisticSnapshot)
+
+        repoScope.launch {
+            BulletlogGlanceWidget().updateAll(appContext)
+
+            val auth = BulletlogFirebase.auth(appContext)
+            val db = BulletlogFirebase.firestore(appContext)
+            val user = auth?.currentUser
+            if (user == null || db == null || !BulletlogFirebase.isEmailAllowed(user.email)) {
+                syncToday(appContext)
+                BulletlogGlanceWidget().updateAll(appContext)
+                return@launch
+            }
+
+            try {
+                val batch = db.batch()
+                for (shift in plan.shifts) {
+                    val shiftRef = db.collection(COLLECTION_ENTRIES).document(shift.id)
+                    batch.update(
+                        shiftRef,
+                        mapOf(
+                            "order" to shift.nextOrder,
+                            "updatedAt" to now,
+                        ),
+                    )
+                }
+
+                val entryRef = db.collection(COLLECTION_ENTRIES).document(newEntry.id)
+                val payload = hashMapOf<String, Any?>(
+                    "id" to newEntry.id,
+                    "scope" to newEntry.scope,
+                    "dateKey" to newEntry.dateKey,
+                    "type" to newEntry.type,
+                    "status" to newEntry.status,
+                    "content" to newEntry.content,
+                    "priority" to newEntry.priority,
+                    "indent" to newEntry.indent,
+                    "eventTime" to newEntry.eventTime,
+                    "order" to newEntry.order,
+                    "migratedToId" to null,
+                    "sourceMonthlyId" to null,
+                    "googleEventId" to null,
+                    "googleUpdatedAt" to null,
+                    "createdAt" to newEntry.createdAt,
+                    "updatedAt" to newEntry.updatedAt,
+                )
+                batch.set(entryRef, payload)
+                batch.commit().await()
+
+                if (newEntry.type == "event" && GoogleCalendarClient.isConfigured()) {
+                    val calResult = GoogleCalendarClient.createEvent(user, newEntry)
+                    if (calResult != null) {
+                        entryRef.update(
+                            mapOf(
+                                "googleEventId" to calResult.googleEventId,
+                                "googleUpdatedAt" to calResult.googleUpdatedAt,
+                                "updatedAt" to System.currentTimeMillis(),
+                            ),
+                        ).await()
+                    }
+                }
+
+                syncToday(appContext)
+            } catch (_: Exception) {
+                val current = WidgetCacheStore.read(appContext)
+                WidgetCacheStore.write(
+                    appContext,
+                    current.copy(errorMessage = "항목 저장에 실패했습니다"),
+                )
+            }
+
+            BulletlogGlanceWidget().updateAll(appContext)
+        }
+
+        return true
     }
 
     suspend fun clearOnSignOut(context: Context) {
