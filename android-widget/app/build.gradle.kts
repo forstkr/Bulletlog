@@ -88,8 +88,8 @@ android {
         applicationId = "com.forstkr.bulletlog.widget"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.2.0"
 
         buildConfigField(
             "String",
@@ -140,6 +140,16 @@ android {
             "String",
             "GCAL_SCRIPT_URL",
             escapeBuildConfig(configVal("VITE_GCAL_SCRIPT_URL"))
+        )
+        buildConfigField(
+            "String",
+            "UPDATE_MANIFEST_URL",
+            escapeBuildConfig(
+                configVal(
+                    "WIDGET_UPDATE_MANIFEST_URL",
+                    defaultValue = "https://github.com/forstkr/Bulletlog/releases/latest/download/version.json"
+                )
+            )
         )
     }
 
@@ -207,4 +217,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

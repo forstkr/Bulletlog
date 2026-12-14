@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,8 +44,10 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.lifecycleScope
+import com.forstkr.bulletlog.widget.data.AppUpdater
 import com.forstkr.bulletlog.widget.data.BulletlogFirebase
 import com.forstkr.bulletlog.widget.data.BulletlogRepository
+import com.forstkr.bulletlog.widget.data.UpdateInfo
 import com.forstkr.bulletlog.widget.data.WidgetCacheStore
 import com.forstkr.bulletlog.widget.data.WidgetSnapshot
 import com.forstkr.bulletlog.widget.widget.BulletlogGlanceWidget
@@ -55,6 +58,7 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.OAuthProvider
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,11 +69,16 @@ class MainActivity : ComponentActivity() {
     private var isBusy by mutableStateOf(false)
     private var statusMessage by mutableStateOf<String?>(null)
     private var errorMessage by mutableStateOf<String?>(null)
+    private var availableUpdate by mutableStateOf<UpdateInfo?>(null)
+    private var isCheckingUpdate by mutableStateOf(false)
+    private var updateDownloadProgress by mutableStateOf<Int?>(null)
+    private var pendingInstallApk: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         BulletlogFirebase.ensureInitialized(this)
         refreshLocalAndRemoteState()
+        checkForAppUpdate(silent = true)
 
         setContent {
             CompanionScreen(
@@ -78,10 +87,15 @@ class MainActivity : ComponentActivity() {
                 isBusy = isBusy,
                 statusMessage = statusMessage,
                 errorMessage = errorMessage,
+                availableUpdate = availableUpdate,
+                isCheckingUpdate = isCheckingUpdate,
+                updateDownloadProgress = updateDownloadProgress,
                 onSignIn = { startSignIn() },
                 onRefresh = { triggerManualRefresh() },
                 onOpenWeb = { openWebApp() },
                 onSignOut = { performSignOut() },
+                onCheckUpdate = { checkForAppUpdate(silent = false) },
+                onInstallUpdate = { startInAppUpdate() },
             )
         }
     }
@@ -89,6 +103,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         uiSnapshot = WidgetCacheStore.read(this)
+        val pendingFile = pendingInstallApk
+        if (pendingFile != null && pendingFile.exists() && packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = null
+            AppUpdater.launchInstaller(this, pendingFile)
+        }
     }
 
     private fun refreshLocalAndRemoteState() {
@@ -234,6 +253,73 @@ class MainActivity : ComponentActivity() {
             ?: "https://forstkr.github.io/Bulletlog/"
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
+
+    private fun checkForAppUpdate(silent: Boolean) {
+        if (isCheckingUpdate || updateDownloadProgress != null) return
+        isCheckingUpdate = true
+        if (!silent) {
+            errorMessage = null
+            statusMessage = null
+        }
+
+        lifecycleScope.launch {
+            try {
+                val update = AppUpdater.checkForUpdate()
+                availableUpdate = update
+                if (!silent) {
+                    statusMessage = if (update != null) {
+                        "새 버전 v${update.versionName}을 바로 설치할 수 있습니다."
+                    } else {
+                        "현재 최신 버전(v${BuildConfig.VERSION_NAME})입니다."
+                    }
+                }
+            } finally {
+                isCheckingUpdate = false
+            }
+        }
+    }
+
+    private fun startInAppUpdate() {
+        val update = availableUpdate ?: return
+        if (updateDownloadProgress != null) return
+
+        errorMessage = null
+        statusMessage = null
+
+        val cachedApk = AppUpdater.getCachedApkIfExists(this, update.versionCode)
+        if (cachedApk != null) {
+            val launched = AppUpdater.launchInstaller(this, cachedApk)
+            if (!launched) {
+                pendingInstallApk = cachedApk
+                statusMessage = "앱 설치 권한을 허용한 뒤 돌아오면 자동으로 설치가 열립니다."
+            }
+            return
+        }
+
+        updateDownloadProgress = 0
+        lifecycleScope.launch {
+            try {
+                val apkFile = AppUpdater.downloadApk(
+                    context = this@MainActivity,
+                    update = update,
+                    onProgress = { pct ->
+                        runOnUiThread {
+                            updateDownloadProgress = pct
+                        }
+                    },
+                )
+                updateDownloadProgress = null
+                val launched = AppUpdater.launchInstaller(this@MainActivity, apkFile)
+                if (!launched) {
+                    pendingInstallApk = apkFile
+                    statusMessage = "앱 설치 권한을 허용한 뒤 돌아오면 자동으로 설치가 열립니다."
+                }
+            } catch (err: Exception) {
+                updateDownloadProgress = null
+                errorMessage = "업데이트 다운로드에 실패했습니다: ${err.localizedMessage ?: "네트워크를 확인해 주세요"}"
+            }
+        }
+    }
 }
 
 private val Zinc900 = Color(0xFF18181B)
@@ -253,10 +339,15 @@ private fun CompanionScreen(
     isBusy: Boolean,
     statusMessage: String?,
     errorMessage: String?,
+    availableUpdate: UpdateInfo?,
+    isCheckingUpdate: Boolean,
+    updateDownloadProgress: Int?,
     onSignIn: () -> Unit,
     onRefresh: () -> Unit,
     onOpenWeb: () -> Unit,
     onSignOut: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -469,6 +560,58 @@ private fun CompanionScreen(
                 )
             }
 
+            if (availableUpdate != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Zinc50,
+                    border = BorderStroke(1.dp, Zinc200),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "새 버전 v${availableUpdate.versionName}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Zinc900,
+                            )
+                            Text(
+                                text = if (updateDownloadProgress != null) {
+                                    "다운로드 중... ${updateDownloadProgress}%"
+                                } else {
+                                    "버튼 한 번으로 바로 업데이트"
+                                },
+                                fontSize = 11.sp,
+                                color = Zinc500,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Button(
+                            onClick = onInstallUpdate,
+                            enabled = updateDownloadProgress == null,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Zinc900,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Text(
+                                text = if (updateDownloadProgress != null) "${updateDownloadProgress}%" else "업데이트",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (!statusMessage.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
@@ -496,6 +639,23 @@ private fun CompanionScreen(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Text(
+                text = if (isCheckingUpdate) {
+                    "v${BuildConfig.VERSION_NAME} · 업데이트 확인 중..."
+                } else {
+                    "v${BuildConfig.VERSION_NAME} · 업데이트 확인"
+                },
+                fontSize = 11.sp,
+                color = Zinc400,
+                modifier = Modifier
+                    .clickable(enabled = !isCheckingUpdate && updateDownloadProgress == null) {
+                        onCheckUpdate()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
     }
 }

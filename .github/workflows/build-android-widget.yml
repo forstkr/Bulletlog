@@ -14,6 +14,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -142,3 +144,43 @@ jobs:
           name: bulletlog-widget-apk
           path: android-widget/dist/BulletlogWidget.apk
           retention-days: 30
+
+      - name: Publish GitHub Release (raw APK + version.json)
+        if: github.ref == 'refs/heads/main' && env.HAS_RELEASE_KEYSTORE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          VERSION_CODE="$(grep -E '^\s*versionCode\s*=' android-widget/app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]//g')"
+          VERSION_NAME="$(grep -E '^\s*versionName\s*=' android-widget/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          TAG="widget-v${VERSION_NAME}"
+          APK_URL="https://github.com/${REPO}/releases/download/${TAG}/BulletlogWidget.apk"
+
+          cat > android-widget/dist/version.json <<EOF
+          {
+            "versionCode": ${VERSION_CODE},
+            "versionName": "${VERSION_NAME}",
+            "apkUrl": "${APK_URL}"
+          }
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              android-widget/dist/BulletlogWidget.apk \
+              android-widget/dist/version.json \
+              --clobber
+            gh release edit "$TAG" --latest
+          else
+            gh release create "$TAG" \
+              android-widget/dist/BulletlogWidget.apk \
+              android-widget/dist/version.json \
+              --title "Bulletlog 위젯 v${VERSION_NAME}" \
+              --notes "Bulletlog Android 위젯 앱 v${VERSION_NAME} (versionCode ${VERSION_CODE}) 정식 서명 APK입니다." \
+              --latest
+          fi
+
+          {
+            echo ""
+            echo "### 직접 APK 다운로드 (압축 해제 불필요)"
+            echo "- [BulletlogWidget.apk (v${VERSION_NAME})](${APK_URL})"
+          } >> "$GITHUB_STEP_SUMMARY"
