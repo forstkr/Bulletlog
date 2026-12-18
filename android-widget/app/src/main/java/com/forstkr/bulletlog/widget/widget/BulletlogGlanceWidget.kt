@@ -133,25 +133,28 @@ private fun BulletlogWidgetContent(
             if (snapshot.signedIn) {
                 Box(
                     modifier = GlanceModifier
-                        .size(30.dp)
+                        .width(40.dp)
+                        .height(34.dp)
+                        .background(ColorProvider(ColorZinc900))
+                        .cornerRadius(9.dp)
                         .clickable(actionStartActivity<QuickAddActivity>()),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "+",
                         style = TextStyle(
-                            color = ColorProvider(ColorZinc900),
-                            fontSize = 19.sp,
+                            color = ColorProvider(ColorWhite),
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Medium,
                         ),
                     )
                 }
-                Spacer(modifier = GlanceModifier.width(2.dp))
+                Spacer(modifier = GlanceModifier.width(6.dp))
             }
 
             Box(
                 modifier = GlanceModifier
-                    .size(30.dp)
+                    .size(34.dp)
                     .clickable(actionRunCallback<RefreshWidgetAction>()),
                 contentAlignment = Alignment.Center,
             ) {
@@ -159,7 +162,7 @@ private fun BulletlogWidgetContent(
                     text = "↻",
                     style = TextStyle(
                         color = ColorProvider(ColorZinc500),
-                        fontSize = 16.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Medium,
                     ),
                 )

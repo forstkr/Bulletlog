@@ -1,11 +1,12 @@
 package com.forstkr.bulletlog.widget
 
+import android.app.DatePickerDialog
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.core.view.WindowCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,11 +51,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.forstkr.bulletlog.widget.data.BulletlogFirebase
 import com.forstkr.bulletlog.widget.data.BulletlogRepository
 import com.forstkr.bulletlog.widget.data.WidgetCacheStore
 import com.forstkr.bulletlog.widget.model.RapidInputParser
 import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 class QuickAddActivity : ComponentActivity() {
 
@@ -75,22 +80,54 @@ class QuickAddActivity : ComponentActivity() {
             return
         }
 
-        val todayHeading = WidgetCacheStore.formatKoreanTodayHeading(WidgetCacheStore.todayDateKey())
+        val today = LocalDate.now()
 
         setContent {
+            var selectedDate by remember { mutableStateOf(today) }
+            var focusTrigger by remember { mutableIntStateOf(0) }
+
             QuickAddSheet(
-                todayHeading = todayHeading,
+                today = today,
+                selectedDate = selectedDate,
+                focusTrigger = focusTrigger,
+                onSelectDate = { nextDate -> selectedDate = nextDate },
+                onOpenDatePicker = {
+                    val picker = DatePickerDialog(
+                        this,
+                        android.R.style.Theme_Material_Light_Dialog_Alert,
+                        { _, year, month0, dayOfMonth ->
+                            selectedDate = LocalDate.of(year, month0 + 1, dayOfMonth)
+                        },
+                        selectedDate.year,
+                        selectedDate.monthValue - 1,
+                        selectedDate.dayOfMonth,
+                    )
+                    picker.setOnDismissListener {
+                        focusTrigger += 1
+                    }
+                    picker.show()
+                },
                 onDismiss = { finishNoAnim() },
-                onSubmit = { type, text, priority ->
+                onSubmit = { targetDate, type, text, priority ->
                     if (hasSubmitted) return@QuickAddSheet
-                    val created = BulletlogRepository.createTodayEntryAsync(
+                    val targetDateKey = targetDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                    val created = BulletlogRepository.createEntryAsync(
                         context = this,
+                        targetDateKey = targetDateKey,
                         type = type,
                         rawText = text,
                         priority = priority,
                     )
                     if (created) {
                         hasSubmitted = true
+                        if (targetDate != today) {
+                            val label = WidgetCacheStore.formatKoreanTodayHeading(targetDateKey)
+                            Toast.makeText(
+                                applicationContext,
+                                "${label}에 추가했습니다",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                         finishNoAnim()
                     }
                 },
@@ -110,7 +147,7 @@ class QuickAddActivity : ComponentActivity() {
 }
 
 private val QaZinc900 = Color(0xFF18181B)
-private val QaZinc600 = Color(0xFF52525B)
+private val QaZinc700 = Color(0xFF3F3F46)
 private val QaZinc500 = Color(0xFF71717A)
 private val QaZinc400 = Color(0xFFA1A1AA)
 private val QaZinc200 = Color(0xFFE4E4E7)
@@ -133,9 +170,13 @@ private val TYPE_OPTIONS = listOf(
 
 @Composable
 private fun QuickAddSheet(
-    todayHeading: String,
+    today: LocalDate,
+    selectedDate: LocalDate,
+    focusTrigger: Int,
+    onSelectDate: (LocalDate) -> Unit,
+    onOpenDatePicker: () -> Unit,
     onDismiss: () -> Unit,
-    onSubmit: (type: String, rawText: String, priority: Boolean) -> Unit,
+    onSubmit: (targetDate: LocalDate, type: String, rawText: String, priority: Boolean) -> Unit,
 ) {
     var selectedType by remember { mutableStateOf("task") }
     var priority by remember { mutableStateOf(false) }
@@ -143,6 +184,18 @@ private fun QuickAddSheet(
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    val tomorrow = remember(today) { today.plusDays(1) }
+    val isToday = selectedDate == today
+    val isTomorrow = selectedDate == tomorrow
+    val isCustomDate = !isToday && !isTomorrow
+
+    val selectedDateKey = remember(selectedDate) {
+        selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+    }
+    val selectedDateLabel = remember(selectedDateKey) {
+        WidgetCacheStore.formatKoreanTodayHeading(selectedDateKey)
+    }
 
     val parsedEventTime = remember(selectedType, text) {
         if (selectedType == "event") {
@@ -160,15 +213,15 @@ private fun QuickAddSheet(
         else -> "할 일 입력 (. 할 일, * 중요, o 일정, - 메모)"
     }
 
-    LaunchedEffect(Unit) {
-        delay(60)
+    LaunchedEffect(focusTrigger) {
+        delay(70)
         focusRequester.requestFocus()
         keyboardController?.show()
     }
 
     fun triggerSubmit() {
         if (text.trim().isEmpty()) return
-        onSubmit(selectedType, text, priority)
+        onSubmit(selectedDate, selectedType, text, priority)
     }
 
     Box(
@@ -200,7 +253,64 @@ private fun QuickAddSheet(
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                // Header row: bullet type chips + priority toggle + today label
+                // Row 1: Bullet type selector + priority toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(QaZinc100)
+                            .padding(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TYPE_OPTIONS.forEach { option ->
+                            val active = selectedType == option.type
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (active) Color.White else Color.Transparent)
+                                    .clickable { selectedType = option.type }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${option.symbol} ${option.label}",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) QaZinc900 else QaZinc500,
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (priority) QaAmber50 else Color.White)
+                            .border(
+                                width = 1.dp,
+                                color = if (priority) QaAmber200 else QaZinc200,
+                                shape = RoundedCornerShape(8.dp),
+                            )
+                            .clickable { priority = !priority }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "* 중요",
+                            fontSize = 12.sp,
+                            fontWeight = if (priority) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (priority) QaAmber700 else QaZinc500,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Row 2: Quick date selector (오늘 / 내일 / 날짜 선택) + selected date display
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -210,65 +320,41 @@ private fun QuickAddSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(QaZinc100)
-                                .padding(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TYPE_OPTIONS.forEach { option ->
-                                val active = selectedType == option.type
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (active) Color.White else Color.Transparent)
-                                        .clickable { selectedType = option.type }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "${option.symbol} ${option.label}",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (active) QaZinc900 else QaZinc500,
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (priority) QaAmber50 else Color.White)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (priority) QaAmber200 else QaZinc200,
-                                    shape = RoundedCornerShape(8.dp),
-                                )
-                                .clickable { priority = !priority }
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "*",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (priority) QaAmber700 else QaZinc400,
-                            )
-                        }
+                        DateChip(
+                            label = "오늘",
+                            selected = isToday,
+                            onClick = { onSelectDate(today) },
+                        )
+                        DateChip(
+                            label = "내일",
+                            selected = isTomorrow,
+                            onClick = { onSelectDate(tomorrow) },
+                        )
+                        DateChip(
+                            label = if (isCustomDate) {
+                                "${selectedDate.monthValue}/${selectedDate.dayOfMonth} ▾"
+                            } else {
+                                "날짜 선택 ▾"
+                            },
+                            selected = isCustomDate,
+                            onClick = onOpenDatePicker,
+                        )
                     }
 
                     Text(
-                        text = todayHeading,
+                        text = selectedDateLabel,
                         fontSize = 12.sp,
-                        color = QaZinc400,
+                        fontWeight = if (isToday) FontWeight.Normal else FontWeight.Medium,
+                        color = if (isToday) QaZinc400 else QaZinc700,
+                        modifier = Modifier
+                            .clickable { onOpenDatePicker() }
+                            .padding(vertical = 2.dp),
                     )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Input row
+                // Row 3: Rapid text input + submit button
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -354,5 +440,33 @@ private fun QuickAddSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DateChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) QaZinc900 else Color.White)
+            .border(
+                width = 1.dp,
+                color = if (selected) QaZinc900 else QaZinc200,
+                shape = RoundedCornerShape(8.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) Color.White else QaZinc500,
+        )
     }
 }

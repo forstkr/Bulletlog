@@ -181,12 +181,14 @@ object BulletlogRepository {
     }
 
     /**
-     * Applies an immediate optimistic update to the widget cache and persists
-     * the new daily entry to Firestore (and Google Calendar for events) in a
-     * process-scoped coroutine so QuickAddActivity can finish() immediately.
+     * Creates a daily entry for `targetDateKey` (YYYY-MM-DD).
+     * - When `targetDateKey` is today, applies an immediate optimistic update to the widget cache.
+     * - Persists to Firestore (and Google Calendar for events) in a process-scoped coroutine
+     *   so QuickAddActivity can finish() immediately.
      */
-    fun createTodayEntryAsync(
+    fun createEntryAsync(
         context: Context,
+        targetDateKey: String,
         type: String,
         rawText: String,
         priority: Boolean,
@@ -218,58 +220,96 @@ object BulletlogRepository {
 
         val appContext = context.applicationContext
         val todayKey = WidgetCacheStore.todayDateKey()
-        val existingSnapshot = WidgetCacheStore.read(appContext)
-        val baseEntries = if (existingSnapshot.dateKey == todayKey && existingSnapshot.signedIn) {
-            existingSnapshot.entries
-        } else {
-            emptyList()
-        }
-
-        val plan = RapidInputParser.computeInsertOrderPlan(baseEntries, effectiveType)
+        val isToday = targetDateKey == todayKey
         val now = System.currentTimeMillis()
-        val newEntry = JournalEntry(
-            id = UUID.randomUUID().toString(),
-            scope = "daily",
-            dateKey = todayKey,
-            type = effectiveType,
-            status = "open",
-            content = parsedContent,
-            priority = effectivePriority,
-            indent = 0,
-            eventTime = parsedEventTime,
-            order = plan.order,
-            migratedToId = null,
-            sourceMonthlyId = null,
-            createdAt = now,
-            updatedAt = now,
-        )
+        val entryId = UUID.randomUUID().toString()
 
-        val shiftMap = plan.shifts.associate { it.id to it.nextOrder }
-        val shiftedEntries = baseEntries.map { item ->
-            val shiftedOrder = shiftMap[item.id]
-            if (shiftedOrder != null) item.copy(order = shiftedOrder, updatedAt = now) else item
+        var optimisticPlan = RapidInputParser.computeInsertOrderPlan(emptyList(), effectiveType)
+        if (isToday) {
+            val existingSnapshot = WidgetCacheStore.read(appContext)
+            val baseEntries = if (existingSnapshot.dateKey == todayKey && existingSnapshot.signedIn) {
+                existingSnapshot.entries
+            } else {
+                emptyList()
+            }
+            optimisticPlan = RapidInputParser.computeInsertOrderPlan(baseEntries, effectiveType)
+            val optimisticEntry = JournalEntry(
+                id = entryId,
+                scope = "daily",
+                dateKey = targetDateKey,
+                type = effectiveType,
+                status = "open",
+                content = parsedContent,
+                priority = effectivePriority,
+                indent = 0,
+                eventTime = parsedEventTime,
+                order = optimisticPlan.order,
+                migratedToId = null,
+                sourceMonthlyId = null,
+                createdAt = now,
+                updatedAt = now,
+            )
+            val shiftMap = optimisticPlan.shifts.associate { it.id to it.nextOrder }
+            val shiftedEntries = baseEntries.map { item ->
+                val shiftedOrder = shiftMap[item.id]
+                if (shiftedOrder != null) item.copy(order = shiftedOrder, updatedAt = now) else item
+            }
+            val optimisticSnapshot = existingSnapshot.copy(
+                dateKey = todayKey,
+                entries = shiftedEntries + optimisticEntry,
+                signedIn = true,
+                errorMessage = null,
+            )
+            WidgetCacheStore.write(appContext, optimisticSnapshot)
         }
-        val optimisticSnapshot = existingSnapshot.copy(
-            dateKey = todayKey,
-            entries = shiftedEntries + newEntry,
-            signedIn = true,
-            errorMessage = null,
-        )
-        WidgetCacheStore.write(appContext, optimisticSnapshot)
 
         repoScope.launch {
-            BulletlogGlanceWidget().updateAll(appContext)
+            if (isToday) {
+                BulletlogGlanceWidget().updateAll(appContext)
+            }
 
             val auth = BulletlogFirebase.auth(appContext)
             val db = BulletlogFirebase.firestore(appContext)
             val user = auth?.currentUser
             if (user == null || db == null || !BulletlogFirebase.isEmailAllowed(user.email)) {
-                syncToday(appContext)
-                BulletlogGlanceWidget().updateAll(appContext)
+                if (isToday) {
+                    syncToday(appContext)
+                    BulletlogGlanceWidget().updateAll(appContext)
+                }
                 return@launch
             }
 
             try {
+                val plan = if (isToday) {
+                    optimisticPlan
+                } else {
+                    val targetSnapshot = db.collection(COLLECTION_ENTRIES)
+                        .whereEqualTo("dateKey", targetDateKey)
+                        .get()
+                        .await()
+                    val targetDailyEntries = targetSnapshot.documents
+                        .mapNotNull(::parseDocument)
+                        .filter { it.scope == "daily" }
+                    RapidInputParser.computeInsertOrderPlan(targetDailyEntries, effectiveType)
+                }
+
+                val newEntry = JournalEntry(
+                    id = entryId,
+                    scope = "daily",
+                    dateKey = targetDateKey,
+                    type = effectiveType,
+                    status = "open",
+                    content = parsedContent,
+                    priority = effectivePriority,
+                    indent = 0,
+                    eventTime = parsedEventTime,
+                    order = plan.order,
+                    migratedToId = null,
+                    sourceMonthlyId = null,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+
                 val batch = db.batch()
                 for (shift in plan.shifts) {
                     val shiftRef = db.collection(COLLECTION_ENTRIES).document(shift.id)
@@ -317,16 +357,22 @@ object BulletlogRepository {
                     }
                 }
 
-                syncToday(appContext)
+                if (isToday) {
+                    syncToday(appContext)
+                }
             } catch (_: Exception) {
-                val current = WidgetCacheStore.read(appContext)
-                WidgetCacheStore.write(
-                    appContext,
-                    current.copy(errorMessage = "항목 저장에 실패했습니다"),
-                )
+                if (isToday) {
+                    val current = WidgetCacheStore.read(appContext)
+                    WidgetCacheStore.write(
+                        appContext,
+                        current.copy(errorMessage = "항목 저장에 실패했습니다"),
+                    )
+                }
             }
 
-            BulletlogGlanceWidget().updateAll(appContext)
+            if (isToday) {
+                BulletlogGlanceWidget().updateAll(appContext)
+            }
         }
 
         return true
