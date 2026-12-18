@@ -135,7 +135,7 @@ private fun BulletlogWidgetContent(
                     modifier = GlanceModifier
                         .width(40.dp)
                         .height(34.dp)
-                        .background(ColorProvider(ColorZinc900))
+                        .background(ColorProvider(ColorZinc100))
                         .cornerRadius(9.dp)
                         .clickable(actionStartActivity<QuickAddActivity>()),
                     contentAlignment = Alignment.Center,
@@ -143,13 +143,13 @@ private fun BulletlogWidgetContent(
                     Text(
                         text = "+",
                         style = TextStyle(
-                            color = ColorProvider(ColorWhite),
+                            color = ColorProvider(ColorZinc900),
                             fontSize = 22.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                         ),
                     )
                 }
-                Spacer(modifier = GlanceModifier.width(6.dp))
+                Spacer(modifier = GlanceModifier.width(4.dp))
             }
 
             Box(
