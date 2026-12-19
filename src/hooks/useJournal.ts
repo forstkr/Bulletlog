@@ -29,6 +29,7 @@ import {
   findLinkedDailyForMonthly,
 } from '../utils/entryLinks';
 import { generateId, parseEventTimeAndContent } from '../utils/rapidInput';
+import { readCachedEntries, writeCachedEntries } from '../utils/startupCache';
 
 export interface CreateEntryParams {
   scope: LogScope;
@@ -214,8 +215,21 @@ function findMigratableChildren(
   return children;
 }
 
-export function useJournal(enabled = true) {
-  const [entries, setEntries] = useState<JournalEntry[]>([]);
+export function useJournal(
+  enabled = true,
+  sessionEmail: string | null = null
+) {
+  const initialCacheRef = useRef<JournalEntry[] | null | undefined>(undefined);
+  if (initialCacheRef.current === undefined) {
+    initialCacheRef.current = readCachedEntries(sessionEmail);
+  }
+
+  const [entries, setEntries] = useState<JournalEntry[]>(
+    () => initialCacheRef.current ?? []
+  );
+  const [hasCachedEntries, setHasCachedEntries] = useState<boolean>(
+    () => initialCacheRef.current !== null
+  );
   const [hasLoadedSnapshot, setHasLoadedSnapshot] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [isCalendarSyncing, setIsCalendarSyncing] = useState(false);
@@ -226,6 +240,10 @@ export function useJournal(enabled = true) {
   const entriesRef = useRef<JournalEntry[]>(entries);
   entriesRef.current = entries;
 
+  const sessionEmailRef = useRef<string | null>(sessionEmail);
+  sessionEmailRef.current = sessionEmail;
+
+  const cacheWriteTimerRef = useRef<number | null>(null);
   const hasLoadedSnapshotRef = useRef(false);
   const calendarSyncInFlightRef = useRef(false);
   const lastKnownGoogleIdByEntryRef = useRef<Map<string, string>>(new Map());
@@ -366,16 +384,29 @@ export function useJournal(enabled = true) {
     });
   }
 
-  // Synchronously treat as loading whenever enabled is true and snapshot hasn't arrived yet
-  const isLoading = enabled && !hasLoadedSnapshot;
+  // Show skeleton only when we expect entries (authenticated or cached returning session)
+  // and neither Firestore snapshot nor local startup cache has populated entries yet.
+  const isLoading =
+    (enabled || Boolean(sessionEmail)) && !hasLoadedSnapshot && !hasCachedEntries;
 
   useEffect(() => {
     if (!enabled) {
+      if (cacheWriteTimerRef.current !== null) {
+        window.clearTimeout(cacheWriteTimerRef.current);
+        cacheWriteTimerRef.current = null;
+      }
+
+      // While a returning session is still confirming auth, keep cached entries visible.
+      if (sessionEmail) {
+        return;
+      }
+
       hasLoadedSnapshotRef.current = false;
       lastKnownGoogleIdByEntryRef.current.clear();
       lastSyncedEventSigByEntryRef.current.clear();
       recentlyReplacedGoogleIdsRef.current.clear();
       setHasLoadedSnapshot(false);
+      setHasCachedEntries(false);
       setEntries([]);
       setSyncError(null);
       setLastCalendarSyncedTime(null);
@@ -386,13 +417,25 @@ export function useJournal(enabled = true) {
     setHasLoadedSnapshot(false);
     setSyncError(null);
 
+    const scheduleCacheWrite = (nextEntries: JournalEntry[]) => {
+      if (cacheWriteTimerRef.current !== null) {
+        window.clearTimeout(cacheWriteTimerRef.current);
+      }
+      cacheWriteTimerRef.current = window.setTimeout(() => {
+        cacheWriteTimerRef.current = null;
+        writeCachedEntries(sessionEmailRef.current, nextEntries);
+      }, 150);
+    };
+
     const unsubscribe = journalRepository.subscribeEntries(
       (nextEntries) => {
         entriesRef.current = nextEntries;
         hasLoadedSnapshotRef.current = true;
         setEntries(nextEntries);
         setHasLoadedSnapshot(true);
+        setHasCachedEntries(true);
         setSyncError(null);
+        scheduleCacheWrite(nextEntries);
       },
       (err) => {
         hasLoadedSnapshotRef.current = true;
@@ -412,8 +455,14 @@ export function useJournal(enabled = true) {
       }
     );
 
-    return unsubscribe;
-  }, [enabled]);
+    return () => {
+      unsubscribe();
+      if (cacheWriteTimerRef.current !== null) {
+        window.clearTimeout(cacheWriteTimerRef.current);
+        cacheWriteTimerRef.current = null;
+      }
+    };
+  }, [enabled, sessionEmail]);
 
   /**
    * Outbound helper: enqueues a newly created ○ event entry to Google Calendar if configured.
@@ -482,6 +531,7 @@ export function useJournal(enabled = true) {
         updatedAt: now,
       };
 
+      const previousEntries = entriesRef.current;
       try {
         if (plan.shifts.length > 0) {
           const shiftMap = new Map(plan.shifts.map((s) => [s.id, s.nextOrder]));
@@ -491,20 +541,25 @@ export function useJournal(enabled = true) {
               ? { ...item, order: shiftedOrder }
               : item;
           });
-          entriesRef.current = [...updatedEntries, newEntry];
-          setEntries(updatedEntries);
+          const nextEntries = [...updatedEntries, newEntry];
+          entriesRef.current = nextEntries;
+          setEntries(nextEntries);
           await Promise.all(
             plan.shifts.map((s) =>
               journalRepository.updateEntry(s.id, { order: s.nextOrder })
             )
           );
         } else {
-          entriesRef.current = [...entriesRef.current, newEntry];
+          const nextEntries = [...entriesRef.current, newEntry];
+          entriesRef.current = nextEntries;
+          setEntries(nextEntries);
         }
         await journalRepository.addEntry(newEntry);
         void pushCreatedEventToCalendar(newEntry);
         return newEntry;
       } catch {
+        entriesRef.current = previousEntries;
+        setEntries(previousEntries);
         setSyncError(
           '항목 저장에 실패했습니다. 네트워크와 권한 설정을 확인해 주세요.'
         );
@@ -516,21 +571,25 @@ export function useJournal(enabled = true) {
 
   const toggleTaskStatus = useCallback(async (entry: JournalEntry): Promise<void> => {
     if (entry.type !== 'task') return;
+    const previousEntries = entriesRef.current;
     try {
       if (entry.status === 'migrated' || entry.status === 'scheduled') {
+        const nextEntries = entriesRef.current.map((item) =>
+          item.id === entry.id
+            ? { ...item, status: 'open' as const, migratedToId: null }
+            : item
+        );
+        entriesRef.current = nextEntries;
+        setEntries(nextEntries);
         await journalRepository.updateEntry(entry.id, {
           status: 'open',
           migratedToId: null,
         });
-        entriesRef.current = entriesRef.current.map((item) =>
-          item.id === entry.id
-            ? { ...item, status: 'open', migratedToId: null }
-            : item
-        );
         return;
       }
 
-      const nextStatus = entry.status === 'open' ? 'done' : 'open';
+      const nextStatus: 'done' | 'open' =
+        entry.status === 'open' ? 'done' : 'open';
       const linked = findLinkedCounterpart(entriesRef.current, entry);
       const updateIds = new Set<string>([entry.id]);
       const updates: Array<Promise<void>> = [
@@ -544,11 +603,16 @@ export function useJournal(enabled = true) {
         );
       }
 
-      await Promise.all(updates);
-      entriesRef.current = entriesRef.current.map((item) =>
+      const nextEntries: JournalEntry[] = entriesRef.current.map((item) =>
         updateIds.has(item.id) ? { ...item, status: nextStatus } : item
       );
+      entriesRef.current = nextEntries;
+      setEntries(nextEntries);
+
+      await Promise.all(updates);
     } catch {
+      entriesRef.current = previousEntries;
+      setEntries(previousEntries);
       setSyncError('상태 변경에 실패했습니다.');
     }
   }, []);
@@ -1778,6 +1842,7 @@ export function useJournal(enabled = true) {
   return {
     entries,
     isLoading,
+    hasLoadedSnapshot,
     syncError,
     isCalendarSyncing,
     lastCalendarSyncedTime,

@@ -183,6 +183,9 @@ export class FirestoreRepository implements JournalRepository {
     if (!db) {
       throw new Error('Firebase Firestore가 초기화되지 않았습니다.');
     }
+    if (auth && typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
     const payload = sanitizeForFirestore(entry);
     const path = `${ENTRIES_COLLECTION}/${payload.id}`;
     try {
@@ -197,6 +200,9 @@ export class FirestoreRepository implements JournalRepository {
     if (!db) {
       throw new Error('Firebase Firestore가 초기화되지 않았습니다.');
     }
+    if (auth && typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
     const path = `${ENTRIES_COLLECTION}/${id}`;
     const payload = sanitizePatchForFirestore(patch);
     try {
@@ -209,6 +215,9 @@ export class FirestoreRepository implements JournalRepository {
   async deleteEntry(id: string): Promise<void> {
     if (!db) {
       throw new Error('Firebase Firestore가 초기화되지 않았습니다.');
+    }
+    if (auth && typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
     }
     const path = `${ENTRIES_COLLECTION}/${id}`;
     try {

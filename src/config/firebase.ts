@@ -8,9 +8,10 @@ import {
 } from 'firebase/auth';
 import {
   type Firestore,
-  doc,
-  getDocFromServer,
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from 'firebase/firestore';
 
 export const firebaseConfig = {
@@ -49,28 +50,24 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 if (isFirebaseConfigured) {
   app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
   auth = getAuth(app);
-  db = getFirestore(app);
+
+  // Enable persistent IndexedDB cache so returning opens hydrate immediately
+  // without waiting for a full remote Firestore round-trip.
+  try {
+    db = initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
+  } catch {
+    // Fallback if Firestore was already initialized (e.g. HMR) or IndexedDB is unavailable
+    db = getFirestore(app);
+  }
 
   // Persist Google sign-in across reloads and PWA launches
   void setPersistence(auth, browserLocalPersistence).catch((error) => {
     console.error('Failed to set Firebase Auth persistence:', error);
   });
-}
-
-export async function testFirestoreConnection(): Promise<void> {
-  if (!db) return;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.toLowerCase().includes('client is offline')
-    ) {
-      console.error(
-        'Firestore appears offline. Please verify VITE_FIREBASE_* settings.'
-      );
-    }
-  }
 }
 
 export { app, auth, db };
