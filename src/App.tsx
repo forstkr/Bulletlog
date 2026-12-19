@@ -1,16 +1,22 @@
 import { RotateCcw, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { CalendarSyncBar } from './components/CalendarSyncBar';
-import { GuideModal } from './components/GuideModal';
-import { LoginScreen } from './components/LoginScreen';
+import {
+  DailyLogSkeleton,
+  ViewLoadingSkeleton,
+} from './components/DailyLogSkeleton';
 import { MobileTabBar } from './components/MobileTabBar';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { SearchPanel } from './components/SearchPanel';
 import { Sidebar } from './components/Sidebar';
 import { DailyLogView } from './components/views/DailyLogView';
-import { FutureLogView } from './components/views/FutureLogView';
-import { IndexView } from './components/views/IndexView';
-import { MonthlyLogView } from './components/views/MonthlyLogView';
 import { useAuth } from './hooks/useAuth';
 import { useJournal } from './hooks/useJournal';
 import { googleCalendarService } from './services/googleCalendar';
@@ -27,6 +33,31 @@ import {
   isLinkedDailyDuplicateOfOpenMonthly,
 } from './utils/entryLinks';
 
+const GuideModal = lazy(() =>
+  import('./components/GuideModal').then((m) => ({ default: m.GuideModal }))
+);
+const LoginScreen = lazy(() =>
+  import('./components/LoginScreen').then((m) => ({ default: m.LoginScreen }))
+);
+const SearchPanel = lazy(() =>
+  import('./components/SearchPanel').then((m) => ({ default: m.SearchPanel }))
+);
+const FutureLogView = lazy(() =>
+  import('./components/views/FutureLogView').then((m) => ({
+    default: m.FutureLogView,
+  }))
+);
+const IndexView = lazy(() =>
+  import('./components/views/IndexView').then((m) => ({
+    default: m.IndexView,
+  }))
+);
+const MonthlyLogView = lazy(() =>
+  import('./components/views/MonthlyLogView').then((m) => ({
+    default: m.MonthlyLogView,
+  }))
+);
+
 interface ToastState {
   message: string;
   actionLabel?: string;
@@ -42,6 +73,8 @@ export default function App() {
   const {
     status: authStatus,
     user,
+    cachedEmail,
+    hasCachedSession,
     error: authError,
     isSigningIn,
     signInWithGoogle,
@@ -49,11 +82,15 @@ export default function App() {
   } = useAuth();
 
   const isAuthenticated = authStatus === 'authenticated';
+  const showAppShell =
+    isAuthenticated || (authStatus === 'loading' && hasCachedSession);
+  const displayEmail = user?.email ?? cachedEmail;
   const isCalendarConfigured = googleCalendarService.isConfigured();
 
   const {
     entries,
     isLoading: isEntriesLoading,
+    hasLoadedSnapshot,
     syncError,
     isCalendarSyncing,
     lastCalendarSyncedTime,
@@ -72,7 +109,7 @@ export default function App() {
     deleteEntry,
     purgeDuplicateEntries,
     syncFromGoogleCalendar,
-  } = useJournal(isAuthenticated);
+  } = useJournal(isAuthenticated, displayEmail);
 
   const [activeView, setActiveView] = useState<ActiveView>('daily');
   const [selectedDateKey, setSelectedDateKey] = useState<string>(() =>
@@ -124,13 +161,14 @@ export default function App() {
     };
   }, []);
 
-  // Auto-run bidirectional Google Calendar sync once Firestore entries finish loading
+  // Auto-run bidirectional Google Calendar sync ONLY after real Firebase Auth
+  // and real Firestore snapshot are ready (never on localStorage preview alone).
   useEffect(() => {
     if (!isAuthenticated || !isCalendarConfigured) {
       hasAutoSyncedRef.current = false;
       return;
     }
-    if (isEntriesLoading || hasAutoSyncedRef.current) {
+    if (!hasLoadedSnapshot || hasAutoSyncedRef.current) {
       return;
     }
     hasAutoSyncedRef.current = true;
@@ -138,13 +176,13 @@ export default function App() {
   }, [
     isAuthenticated,
     isCalendarConfigured,
-    isEntriesLoading,
+    hasLoadedSnapshot,
     syncFromGoogleCalendar,
   ]);
 
   // Global Ctrl+K / Cmd+K shortcut for search (active only when authenticated)
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!showAppShell) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -157,7 +195,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAuthenticated]);
+  }, [showAppShell]);
 
   const handleManualCalendarSync = useCallback(async () => {
     const result = await syncFromGoogleCalendar();
@@ -507,7 +545,7 @@ export default function App() {
     ).length;
   }, [visibleEntries]);
 
-  if (authStatus === 'loading') {
+  if (authStatus === 'loading' && !hasCachedSession) {
     return (
       <div className="min-h-[100dvh] bg-white text-zinc-900 flex items-center justify-center px-6">
         <div className="text-center">
@@ -523,16 +561,26 @@ export default function App() {
     );
   }
 
-  if (!isAuthenticated) {
+  if (!showAppShell) {
     return (
       <>
         <OfflineIndicator />
-        <LoginScreen
-          status={authStatus}
-          error={authError}
-          isSigningIn={isSigningIn}
-          onSignIn={signInWithGoogle}
-        />
+        <Suspense
+          fallback={
+            <div className="min-h-[100dvh] bg-white flex items-center justify-center">
+              <div className="w-8 h-8 rounded-lg bg-zinc-900 flex items-center justify-center">
+                <span className="w-2 h-2 rounded-full bg-white" />
+              </div>
+            </div>
+          }
+        >
+          <LoginScreen
+            status={authStatus}
+            error={authError}
+            isSigningIn={isSigningIn}
+            onSignIn={signInWithGoogle}
+          />
+        </Suspense>
       </>
     );
   }
@@ -551,7 +599,7 @@ export default function App() {
         onOpenSearch={() => setSearchModalOpen(true)}
         onOpenGuide={() => setGuideModalOpen(true)}
         openTaskCount={openTaskCount}
-        userEmail={user?.email}
+        userEmail={displayEmail}
         onSignOut={handleSignOut}
       />
 
@@ -589,22 +637,14 @@ export default function App() {
         )}
 
         {isEntriesLoading ? (
-          <div className="max-w-2xl mx-auto px-5 py-16 md:px-10">
-            <div className="space-y-3 animate-pulse">
-              <div className="h-7 w-40 rounded bg-zinc-100" />
-              <div className="h-11 w-full rounded-lg bg-zinc-100 mt-6" />
-              <div className="h-5 w-3/4 rounded bg-zinc-100 mt-6" />
-              <div className="h-5 w-2/3 rounded bg-zinc-100" />
-              <div className="h-5 w-1/2 rounded bg-zinc-100" />
-            </div>
-          </div>
+          <DailyLogSkeleton dateKey={selectedDateKey} />
         ) : (
-          <>
+          <Suspense fallback={<ViewLoadingSkeleton />}>
             {activeView === 'index' && (
               <IndexView
                 entries={visibleEntries}
                 onNavigate={handleNavigate}
-                userEmail={user?.email}
+                userEmail={displayEmail}
                 onSignOut={handleSignOut}
               />
             )}
@@ -679,7 +719,7 @@ export default function App() {
                 onSelectResult={handleNavigate}
               />
             )}
-          </>
+          </Suspense>
         )}
       </main>
 
@@ -694,19 +734,25 @@ export default function App() {
 
       {/* Desktop Ctrl+K Search Modal */}
       {searchModalOpen && (
-        <SearchPanel
-          entries={visibleEntries}
-          mode="modal"
-          onSelectResult={handleNavigate}
-          onClose={() => setSearchModalOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <SearchPanel
+            entries={visibleEntries}
+            mode="modal"
+            onSelectResult={handleNavigate}
+            onClose={() => setSearchModalOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Original Bullet Journal Guide Modal */}
-      <GuideModal
-        isOpen={guideModalOpen}
-        onClose={() => setGuideModalOpen(false)}
-      />
+      {guideModalOpen && (
+        <Suspense fallback={null}>
+          <GuideModal
+            isOpen={guideModalOpen}
+            onClose={() => setGuideModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Bottom-Center Toast Stack (Deferred Delete Undo + Action Feedback) */}
       {(pendingDelete || toast) && (

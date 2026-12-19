@@ -12,8 +12,12 @@ import {
   googleProvider,
   isEmailAllowed,
   isFirebaseConfigured,
-  testFirestoreConnection,
 } from '../config/firebase';
+import {
+  clearStartupCache,
+  readCachedAuthEmail,
+  writeCachedAuthEmail,
+} from '../utils/startupCache';
 
 export type AuthStatus =
   | 'loading'
@@ -22,11 +26,21 @@ export type AuthStatus =
   | 'unauthorized'
   | 'authenticated';
 
+function getInitialCachedEmail(): string | null {
+  if (!isFirebaseConfigured) return null;
+  const cached = readCachedAuthEmail();
+  if (!cached || !isEmailAllowed(cached)) return null;
+  return cached;
+}
+
 export function useAuth() {
   const [status, setStatus] = useState<AuthStatus>(
     isFirebaseConfigured ? 'loading' : 'unconfigured'
   );
   const [user, setUser] = useState<User | null>(null);
+  const [cachedEmail, setCachedEmail] = useState<string | null>(() =>
+    getInitialCachedEmail()
+  );
   const [error, setError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
 
@@ -39,6 +53,8 @@ export function useAuth() {
     const firebaseAuth = auth;
     const unsubscribe = onAuthStateChanged(firebaseAuth, async (firebaseUser) => {
       if (!firebaseUser) {
+        clearStartupCache();
+        setCachedEmail(null);
         setUser(null);
         setStatus((prev) =>
           prev === 'unauthorized' ? 'unauthorized' : 'unauthenticated'
@@ -47,6 +63,8 @@ export function useAuth() {
       }
 
       if (!isEmailAllowed(firebaseUser.email)) {
+        clearStartupCache();
+        setCachedEmail(null);
         setError(
           '허용되지 않은 Google 계정입니다. 등록된 개인 계정으로 로그인해 주세요.'
         );
@@ -60,10 +78,11 @@ export function useAuth() {
         return;
       }
 
+      writeCachedAuthEmail(firebaseUser.email);
+      setCachedEmail(firebaseUser.email ? firebaseUser.email.trim().toLowerCase() : null);
       setError(null);
       setUser(firebaseUser);
       setStatus('authenticated');
-      void testFirestoreConnection();
     });
 
     return unsubscribe;
@@ -83,6 +102,8 @@ export function useAuth() {
       const result = await signInWithPopup(auth, googleProvider);
 
       if (!isEmailAllowed(result.user.email)) {
+        clearStartupCache();
+        setCachedEmail(null);
         await signOut(auth);
         setUser(null);
         setStatus('unauthorized');
@@ -92,6 +113,8 @@ export function useAuth() {
         return;
       }
 
+      writeCachedAuthEmail(result.user.email);
+      setCachedEmail(result.user.email ? result.user.email.trim().toLowerCase() : null);
       setUser(result.user);
       setStatus('authenticated');
     } catch (err: unknown) {
@@ -122,6 +145,8 @@ export function useAuth() {
   const signOutUser = useCallback(async () => {
     if (!auth) return;
     setError(null);
+    clearStartupCache();
+    setCachedEmail(null);
     try {
       await signOut(auth);
       setUser(null);
@@ -134,6 +159,8 @@ export function useAuth() {
   return {
     status,
     user,
+    cachedEmail,
+    hasCachedSession: Boolean(cachedEmail),
     error,
     isSigningIn,
     signInWithGoogle,
