@@ -102,7 +102,7 @@ function isValidEntry(candidate: unknown): candidate is JournalEntry {
 }
 
 function sanitizeForFirestore(entry: JournalEntry): JournalEntry {
-  return {
+  const payload: JournalEntry = {
     id: entry.id,
     scope: entry.scope,
     dateKey: entry.dateKey,
@@ -120,6 +120,21 @@ function sanitizeForFirestore(entry: JournalEntry): JournalEntry {
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
   };
+
+  if (entry.isRecurrenceRule) {
+    payload.isRecurrenceRule = true;
+  }
+  if (entry.recurrenceRule !== undefined) {
+    payload.recurrenceRule = entry.recurrenceRule ?? null;
+  }
+  if (entry.recurrenceRuleId !== undefined) {
+    payload.recurrenceRuleId = entry.recurrenceRuleId ?? null;
+  }
+  if (entry.recurrenceFrequency !== undefined) {
+    payload.recurrenceFrequency = entry.recurrenceFrequency ?? null;
+  }
+
+  return payload;
 }
 
 function sanitizePatchForFirestore(

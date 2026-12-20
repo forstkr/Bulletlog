@@ -8,6 +8,7 @@ import {
   IndentIncrease,
   MoreHorizontal,
   Pencil,
+  Repeat,
   Star,
   Strikethrough,
   Trash2,
@@ -20,6 +21,7 @@ import type {
   JournalEntry,
   LogScope,
   NavigationTarget,
+  RecurrenceRuleEntry,
 } from '../types/journal';
 import {
   formatDailyCompact,
@@ -32,6 +34,7 @@ import {
   toMonthKey,
 } from '../utils/date';
 import { findLinkedDailyForMonthly } from '../utils/entryLinks';
+import { formatRecurrenceSummary } from '../utils/recurrence';
 import { BulletGlyph } from './BulletGlyph';
 
 interface EntryRowProps {
@@ -56,6 +59,9 @@ interface EntryRowProps {
   onSendToToday?: (entry: JournalEntry) => void | Promise<void>;
   onDelete: (entry: JournalEntry) => void | Promise<void>;
   onNavigate?: (target: NavigationTarget) => void;
+  recurrenceRule?: RecurrenceRuleEntry | null;
+  onConfigureRecurrence?: (entry: JournalEntry) => void;
+  onEditRecurrenceRule?: (ruleId: string) => void;
   compact?: boolean;
   dimmed?: boolean;
   dragProps?: EntryDragProps;
@@ -87,6 +93,9 @@ export function EntryRow({
   onSendToToday,
   onDelete,
   onNavigate,
+  recurrenceRule = null,
+  onConfigureRecurrence,
+  onEditRecurrenceRule,
   compact = false,
   dimmed = false,
   dragProps,
@@ -613,6 +622,39 @@ export function EntryRow({
                 <span>{isCancelled ? '안 함 해제' : '안 함'}</span>
               </button>
             )}
+
+            {entry.scope === 'daily' &&
+              entry.type === 'task' &&
+              (recurrenceRule && onEditRecurrenceRule ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrayOpen(false);
+                    onEditRecurrenceRule(recurrenceRule.id);
+                  }}
+                  className="inline-flex items-center gap-1 min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-md border border-zinc-300 bg-zinc-200/70 text-xs font-medium text-zinc-900 hover:bg-zinc-200 transition-colors whitespace-nowrap"
+                >
+                  <Repeat className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    반복 ·{' '}
+                    {formatRecurrenceSummary(recurrenceRule.recurrenceRule, {
+                      includeEndDate: false,
+                    })}
+                  </span>
+                </button>
+              ) : !entry.recurrenceRuleId && onConfigureRecurrence ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrayOpen(false);
+                    onConfigureRecurrence(entry);
+                  }}
+                  className="inline-flex items-center gap-1 min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-md border border-zinc-200/90 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 transition-colors whitespace-nowrap"
+                >
+                  <Repeat className="w-3.5 h-3.5 shrink-0" />
+                  <span>반복 설정</span>
+                </button>
+              ) : null)}
 
             <button
               type="button"

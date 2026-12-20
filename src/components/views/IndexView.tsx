@@ -18,6 +18,7 @@ import {
   toMonthKey,
 } from '../../utils/date';
 import { isLinkedDailyDuplicateOfOpenMonthly } from '../../utils/entryLinks';
+import { isFutureRecurringTask } from '../../utils/recurrence';
 import { PWAInstallButton } from '../PWAInstallButton';
 
 interface IndexViewProps {
@@ -84,6 +85,7 @@ export function IndexView({
 
     entries.forEach((entry) => {
       if (entry.scope !== 'monthly' && entry.scope !== 'daily') return;
+      if (isFutureRecurringTask(entry, todayKey)) return;
       const mKey = toMonthKey(entry.dateKey);
       const existing = monthMap.get(mKey) ?? {
         monthKey: mKey,
@@ -130,12 +132,13 @@ export function IndexView({
         months,
         openTasks: months.reduce((acc, m) => acc + m.openTasks, 0),
       }));
-  }, [entries, currentMonthKey]);
+  }, [entries, currentMonthKey, todayKey]);
 
   const recentDays = useMemo<RecentDaySummary[]>(() => {
     const dayMap = new Map<string, RecentDaySummary>();
     entries.forEach((entry) => {
       if (entry.scope !== 'daily') return;
+      if (isFutureRecurringTask(entry, todayKey)) return;
       const existing = dayMap.get(entry.dateKey) ?? {
         dateKey: entry.dateKey,
         total: 0,
@@ -155,7 +158,7 @@ export function IndexView({
     return Array.from(dayMap.values())
       .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
       .slice(0, 12);
-  }, [entries]);
+  }, [entries, todayKey]);
 
   const toggleYear = (year: string) => {
     setCollapsedYears((prev) => ({ ...prev, [year]: !prev[year] }));

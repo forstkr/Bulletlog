@@ -11,6 +11,8 @@ import type {
   JournalEntry,
   LogScope,
   NavigationTarget,
+  RecurrenceRuleConfig,
+  RecurrenceRuleEntry,
 } from '../../types/journal';
 import {
   formatDailyHeading,
@@ -27,10 +29,12 @@ import { EntryRow } from '../EntryRow';
 import { MiniDatePicker } from '../MiniDatePicker';
 import { MorningReviewBanner } from '../MorningReviewBanner';
 import { RapidInput } from '../RapidInput';
+import { RecurrenceConfigModal } from '../RecurrenceConfigModal';
 
 interface DailyLogViewProps {
   dateKey: string;
   entries: JournalEntry[];
+  recurrenceRules: RecurrenceRuleEntry[];
   highlightId?: string | null;
   onChangeDate: (nextDateKey: string) => void;
   onCreateEntry: (
@@ -41,6 +45,17 @@ interface DailyLogViewProps {
     priority?: boolean,
     indent?: 0 | 1
   ) => Promise<void>;
+  onCreateRecurringTask: (
+    anchorDateKey: string,
+    content: string,
+    priority: boolean,
+    rule: RecurrenceRuleConfig
+  ) => Promise<void>;
+  onAttachRecurrence: (
+    entry: JournalEntry,
+    rule: RecurrenceRuleConfig
+  ) => Promise<void>;
+  onEditRecurrenceRule: (ruleId: string) => void;
   onToggleTask: (entry: JournalEntry) => Promise<void>;
   onTogglePriority: (entry: JournalEntry) => Promise<void>;
   onSetIndent: (entry: JournalEntry, indent: 0 | 1) => Promise<void>;
@@ -69,9 +84,13 @@ interface DailyLogViewProps {
 export function DailyLogView({
   dateKey,
   entries,
+  recurrenceRules,
   highlightId,
   onChangeDate,
   onCreateEntry,
+  onCreateRecurringTask,
+  onAttachRecurrence,
+  onEditRecurrenceRule,
   onToggleTask,
   onTogglePriority,
   onSetIndent,
@@ -85,6 +104,14 @@ export function DailyLogView({
   onNavigate,
 }: DailyLogViewProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [configuringEntry, setConfiguringEntry] =
+    useState<JournalEntry | null>(null);
+
+  const ruleById = useMemo(() => {
+    const map = new Map<string, RecurrenceRuleEntry>();
+    recurrenceRules.forEach((rule) => map.set(rule.id, rule));
+    return map;
+  }, [recurrenceRules]);
 
   const sortedDay = useMemo(
     () =>
@@ -212,8 +239,13 @@ export function DailyLogView({
       <section className="mb-8" aria-label="빠른 입력">
         <RapidInput
           showHints
+          allowRecurrence
+          anchorDateKey={dateKey}
           onSubmit={(type, rawText, priority, indent) =>
             onCreateEntry('daily', dateKey, type, rawText, priority, indent)
+          }
+          onSubmitRecurring={(rawText, priority, rule) =>
+            onCreateRecurringTask(dateKey, rawText, priority, rule)
           }
         />
       </section>
@@ -242,6 +274,13 @@ export function DailyLogView({
                 allEntries={entries}
                 highlighted={highlightId === entry.id}
                 dimmed={isUnderDoneParent}
+                recurrenceRule={
+                  entry.recurrenceRuleId
+                    ? ruleById.get(entry.recurrenceRuleId) ?? null
+                    : null
+                }
+                onConfigureRecurrence={(target) => setConfiguringEntry(target)}
+                onEditRecurrenceRule={onEditRecurrenceRule}
                 onToggleTask={onToggleTask}
                 onTogglePriority={onTogglePriority}
                 onSetIndent={onSetIndent}
@@ -257,6 +296,20 @@ export function DailyLogView({
           </div>
         )}
       </section>
+
+      {/* Attach recurrence to an existing daily task via ⋯ menu */}
+      <RecurrenceConfigModal
+        isOpen={Boolean(configuringEntry)}
+        title="반복 설정"
+        subtitle={configuringEntry?.content}
+        anchorDateKey={configuringEntry?.dateKey ?? dateKey}
+        confirmLabel="반복 시작"
+        onConfirm={async ({ rule }) => {
+          if (!configuringEntry) return;
+          await onAttachRecurrence(configuringEntry, rule);
+        }}
+        onClose={() => setConfiguringEntry(null)}
+      />
     </div>
   );
 }

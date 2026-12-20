@@ -25,16 +25,46 @@ export function MorningReviewBanner({
 
   const pendingReview = useMemo(() => {
     const pastKeys = getPastDayKeys(todayDateKey, 7);
-
-    for (const dayKey of pastKeys) {
-      const openTasks = entries
+    const todayOpenRecurrenceRuleIds = new Set(
+      entries
         .filter(
           (e) =>
             e.scope === 'daily' &&
-            e.dateKey === dayKey &&
+            e.dateKey === todayDateKey &&
             e.type === 'task' &&
-            e.status === 'open'
+            e.status === 'open' &&
+            Boolean(e.recurrenceRuleId)
         )
+        .map((e) => e.recurrenceRuleId as string)
+    );
+
+    for (const dayKey of pastKeys) {
+      const openTasks = entries
+        .filter((e) => {
+          if (
+            e.scope !== 'daily' ||
+            e.dateKey !== dayKey ||
+            e.type !== 'task' ||
+            e.status !== 'open'
+          ) {
+            return false;
+          }
+          // Skip daily/weekday routines naturally; keep missed weekly/monthly routines
+          if (
+            e.recurrenceFrequency === 'daily' ||
+            e.recurrenceFrequency === 'weekdays'
+          ) {
+            return false;
+          }
+          // Avoid suggesting migration if today already has an open occurrence of the same rule
+          if (
+            e.recurrenceRuleId &&
+            todayOpenRecurrenceRuleIds.has(e.recurrenceRuleId)
+          ) {
+            return false;
+          }
+          return true;
+        })
         .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
 
       if (openTasks.length > 0) {

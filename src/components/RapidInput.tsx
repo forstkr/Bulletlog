@@ -1,11 +1,20 @@
-import { CornerDownLeft, CornerDownRight } from 'lucide-react';
-import { type ChangeEvent, type KeyboardEvent, useRef, useState } from 'react';
-import type { BulletType } from '../types/journal';
+import { CornerDownLeft, CornerDownRight, Repeat, X } from 'lucide-react';
+import {
+  type ChangeEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import type { BulletType, RecurrenceRuleConfig } from '../types/journal';
+import { getTodayKey } from '../utils/date';
 import {
   detectRapidPrefix,
   getBulletSymbol,
   parseEventTimeAndContent,
 } from '../utils/rapidInput';
+import { formatRecurrenceSummary } from '../utils/recurrence';
+import { RecurrenceConfigModal } from './RecurrenceConfigModal';
 
 interface RapidInputProps {
   onSubmit: (
@@ -13,6 +22,13 @@ interface RapidInputProps {
     rawText: string,
     priority?: boolean,
     indent?: 0 | 1
+  ) => void | Promise<void>;
+  allowRecurrence?: boolean;
+  anchorDateKey?: string;
+  onSubmitRecurring?: (
+    rawText: string,
+    priority: boolean,
+    rule: RecurrenceRuleConfig
   ) => void | Promise<void>;
   defaultType?: BulletType;
   placeholder?: string;
@@ -34,6 +50,9 @@ const TYPE_OPTIONS: Array<{
 
 export function RapidInput({
   onSubmit,
+  allowRecurrence = false,
+  anchorDateKey,
+  onSubmitRecurring,
   defaultType = 'task',
   placeholder,
   compact = false,
@@ -44,9 +63,29 @@ export function RapidInput({
   const [priority, setPriority] = useState(false);
   const [indent, setIndent] = useState<0 | 1>(0);
   const [text, setText] = useState('');
+  const [recurrenceRule, setRecurrenceRule] =
+    useState<RecurrenceRuleConfig | null>(null);
+  const [recurrenceModalOpen, setRecurrenceModalOpen] = useState(false);
   const isComposingRef = useRef(false);
   const isSubmittingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const resolvedAnchorDateKey = anchorDateKey ?? getTodayKey();
+  const canUseRecurrence =
+    allowRecurrence && Boolean(onSubmitRecurring) && bulletType === 'task';
+
+  // Clear pending recurrence if user switches away from task type or changes date
+  useEffect(() => {
+    if (bulletType !== 'task') {
+      setRecurrenceRule(null);
+    }
+  }, [bulletType]);
+
+  useEffect(() => {
+    setRecurrenceRule((prev) =>
+      prev && prev.startDateKey !== resolvedAnchorDateKey ? null : prev
+    );
+  }, [resolvedAnchorDateKey]);
 
   const parsedEventPreview =
     bulletType === 'event' ? parseEventTimeAndContent(text) : null;
@@ -62,6 +101,7 @@ export function RapidInput({
         setPriority(true);
       } else if (detectedType !== 'task') {
         setPriority(false);
+        setRecurrenceRule(null);
       }
       setText(remainingText);
       return;
@@ -88,11 +128,26 @@ export function RapidInput({
 
     isSubmittingRef.current = true;
     const currentIndent = indent;
+    const currentRule =
+      effectiveType === 'task' && canUseRecurrence ? recurrenceRule : null;
     setText('');
     setPriority(false);
     setIndent(0);
+    setRecurrenceRule(null);
     try {
-      await onSubmit(effectiveType, effectiveText, effectivePriority, currentIndent);
+      if (currentRule && onSubmitRecurring) {
+        await onSubmitRecurring(effectiveText, effectivePriority, {
+          ...currentRule,
+          startDateKey: resolvedAnchorDateKey,
+        });
+      } else {
+        await onSubmit(
+          effectiveType,
+          effectiveText,
+          effectivePriority,
+          currentIndent
+        );
+      }
     } finally {
       isSubmittingRef.current = false;
       inputRef.current?.focus();
@@ -252,6 +307,29 @@ export function RapidInput({
           </span>
         )}
 
+        {canUseRecurrence && (
+          <button
+            type="button"
+            onClick={() => setRecurrenceModalOpen(true)}
+            title={
+              recurrenceRule
+                ? `반복: ${formatRecurrenceSummary(recurrenceRule)}`
+                : '반복 설정'
+            }
+            aria-label="반복 설정"
+            aria-pressed={Boolean(recurrenceRule)}
+            className={`flex items-center justify-center shrink-0 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 ${
+              compact ? 'w-10 h-10 md:w-7 md:h-7' : 'w-10 h-10 md:w-8 md:h-8'
+            } ${
+              recurrenceRule
+                ? 'bg-zinc-900 text-white hover:bg-zinc-800'
+                : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 active:bg-zinc-200'
+            }`}
+          >
+            <Repeat className="w-4 h-4" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => void handleSubmit()}
@@ -268,6 +346,27 @@ export function RapidInput({
           <CornerDownLeft className="w-4 h-4" />
         </button>
       </div>
+
+      {canUseRecurrence && recurrenceRule && (
+        <div className="mt-2 flex items-center gap-1.5 px-1">
+          <button
+            type="button"
+            onClick={() => setRecurrenceModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 transition-colors"
+          >
+            <Repeat className="w-3 h-3 text-zinc-500 shrink-0" />
+            <span>{formatRecurrenceSummary(recurrenceRule)}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRecurrenceRule(null)}
+            aria-label="반복 설정 해제"
+            className="flex items-center justify-center w-6 h-6 rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {showHints && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400 px-1">
@@ -288,6 +387,26 @@ export function RapidInput({
           </span>
           <span className="hidden md:inline">Enter로 연속 입력</span>
         </div>
+      )}
+
+      {canUseRecurrence && (
+        <RecurrenceConfigModal
+          isOpen={recurrenceModalOpen}
+          title="반복 할 일 설정"
+          anchorDateKey={resolvedAnchorDateKey}
+          initialRule={recurrenceRule}
+          showClearButton={Boolean(recurrenceRule)}
+          confirmLabel="적용"
+          onConfirm={({ rule }) => {
+            setRecurrenceRule(rule);
+            setTimeout(() => inputRef.current?.focus(), 0);
+          }}
+          onClear={() => {
+            setRecurrenceRule(null);
+            setTimeout(() => inputRef.current?.focus(), 0);
+          }}
+          onClose={() => setRecurrenceModalOpen(false)}
+        />
       )}
     </div>
   );
