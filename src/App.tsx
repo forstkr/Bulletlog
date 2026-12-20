@@ -18,7 +18,10 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { Sidebar } from './components/Sidebar';
 import { DailyLogView } from './components/views/DailyLogView';
 import { useAuth } from './hooks/useAuth';
-import { useJournal } from './hooks/useJournal';
+import {
+  type ConvertCalendarSeriesItem,
+  useJournal,
+} from './hooks/useJournal';
 import { googleCalendarService } from './services/googleCalendar';
 import type {
   ActiveView,
@@ -112,6 +115,7 @@ export default function App() {
     updateRecurrenceRule,
     toggleRecurrenceRuleActive,
     deleteRecurrenceRule,
+    convertCalendarSeriesToRecurringTasks,
     toggleTaskStatus,
     togglePriority,
     setEntryIndent,
@@ -629,6 +633,29 @@ export default function App() {
     [deleteRecurrenceRule, showToast]
   );
 
+  const handleConvertCalendarSeries = useCallback(
+    async (
+      items: ConvertCalendarSeriesItem[],
+      options: { deleteFromCalendar: boolean }
+    ) => {
+      const res = await convertCalendarSeriesToRecurringTasks(items, options);
+      if (
+        res.createdRuleCount > 0 &&
+        !res.appsScriptUpdateNeeded &&
+        res.calendarDeleteErrorCount === 0
+      ) {
+        showToast({
+          message:
+            options.deleteFromCalendar && res.deletedCalendarSeriesCount > 0
+              ? `반복 할 일 ${res.createdRuleCount}개 생성 및 캘린더 일정 삭제 완료`
+              : `반복 할 일 ${res.createdRuleCount}개를 가져왔습니다.`,
+        });
+      }
+      return res;
+    },
+    [convertCalendarSeriesToRecurringTasks, showToast]
+  );
+
   const openRecurrenceManager = useCallback((editRuleId?: string) => {
     setRecurrenceEditRuleId(editRuleId ?? null);
     setRecurrenceManagerOpen(true);
@@ -865,8 +892,13 @@ export default function App() {
         <Suspense fallback={null}>
           <RecurrenceManagerModal
             isOpen={recurrenceManagerOpen}
+            entries={visibleEntries}
             rules={recurrenceRules}
+            isCalendarConfigured={isCalendarConfigured}
+            isCalendarSyncing={isCalendarSyncing}
             initialEditRuleId={recurrenceEditRuleId}
+            onRefreshCalendar={handleManualCalendarSync}
+            onConvertCalendarSeries={handleConvertCalendarSeries}
             onCreateRule={async ({ anchorDateKey, content, priority, rule }) => {
               await handleCreateRecurringTask(
                 anchorDateKey,

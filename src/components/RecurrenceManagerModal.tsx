@@ -1,17 +1,40 @@
-import { Pause, Pencil, Play, Plus, Repeat, Trash2, X } from 'lucide-react';
+import {
+  CalendarArrowDown,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Repeat,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
+  ConvertCalendarSeriesItem,
+  ConvertCalendarSeriesResult,
+} from '../hooks/useJournal';
+import type {
+  JournalEntry,
   RecurrenceRuleConfig,
   RecurrenceRuleEntry,
 } from '../types/journal';
 import { getTodayKey } from '../utils/date';
 import { formatRecurrenceSummary } from '../utils/recurrence';
+import { CalendarImportModal } from './CalendarImportModal';
 import { RecurrenceConfigModal } from './RecurrenceConfigModal';
 
 interface RecurrenceManagerModalProps {
   isOpen: boolean;
+  entries: JournalEntry[];
   rules: RecurrenceRuleEntry[];
+  isCalendarConfigured: boolean;
+  isCalendarSyncing: boolean;
   initialEditRuleId?: string | null;
+  onRefreshCalendar: () => Promise<void>;
+  onConvertCalendarSeries: (
+    items: ConvertCalendarSeriesItem[],
+    options: { deleteFromCalendar: boolean }
+  ) => Promise<ConvertCalendarSeriesResult>;
   onCreateRule: (params: {
     anchorDateKey: string;
     content: string;
@@ -33,8 +56,13 @@ interface RecurrenceManagerModalProps {
 
 export function RecurrenceManagerModal({
   isOpen,
+  entries,
   rules,
+  isCalendarConfigured,
+  isCalendarSyncing,
   initialEditRuleId,
+  onRefreshCalendar,
+  onConvertCalendarSeries,
   onCreateRule,
   onUpdateRule,
   onToggleActive,
@@ -42,6 +70,7 @@ export function RecurrenceManagerModal({
   onClose,
 }: RecurrenceManagerModalProps) {
   const [creating, setCreating] = useState(false);
+  const [importingFromCalendar, setImportingFromCalendar] = useState(false);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -49,6 +78,7 @@ export function RecurrenceManagerModal({
   useEffect(() => {
     if (!isOpen) {
       setCreating(false);
+      setImportingFromCalendar(false);
       setEditingRuleId(null);
       setConfirmDeleteId(null);
       return;
@@ -59,7 +89,7 @@ export function RecurrenceManagerModal({
   }, [isOpen, initialEditRuleId]);
 
   useEffect(() => {
-    if (!isOpen || creating || editingRuleId) return;
+    if (!isOpen || creating || editingRuleId || importingFromCalendar) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -68,7 +98,7 @@ export function RecurrenceManagerModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, creating, editingRuleId, onClose]);
+  }, [isOpen, creating, editingRuleId, importingFromCalendar, onClose]);
 
   if (!isOpen) return null;
 
@@ -113,23 +143,33 @@ export function RecurrenceManagerModal({
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-zinc-100 shrink-0">
+          <div className="flex items-center justify-between gap-2 px-5 py-4 border-b border-zinc-100 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <Repeat className="w-4 h-4 text-zinc-500 shrink-0" />
               <h2
                 id="recurrence-manager-title"
-                className="text-sm font-semibold text-zinc-900"
+                className="text-sm font-semibold text-zinc-900 truncate"
               >
                 반복 루틴 관리
               </h2>
               {rules.length > 0 && (
-                <span className="text-xs text-zinc-400 tabular-nums">
-                  {activeCount}개 활성
+                <span className="text-xs text-zinc-400 tabular-nums shrink-0">
+                  {activeCount}개
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isCalendarConfigured && (
+                <button
+                  type="button"
+                  onClick={() => setImportingFromCalendar(true)}
+                  className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 transition-colors whitespace-nowrap"
+                >
+                  <CalendarArrowDown className="w-3.5 h-3.5 shrink-0" />
+                  <span>캘린더 가져오기</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setCreating(true)}
@@ -160,14 +200,26 @@ export function RecurrenceManagerModal({
                   매일·매주·매월 반복되는 할 일을 등록해 두면 앞으로 1개월치
                   데일리 로그와 위젯에 자동으로 채워집니다.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setCreating(true)}
-                  className="mt-4 inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-lg bg-zinc-900 text-xs font-medium text-white hover:bg-zinc-800 transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>첫 반복 루틴 만들기</span>
-                </button>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  {isCalendarConfigured && (
+                    <button
+                      type="button"
+                      onClick={() => setImportingFromCalendar(true)}
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
+                    >
+                      <CalendarArrowDown className="w-3.5 h-3.5" />
+                      <span>캘린더에서 가져오기</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setCreating(true)}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-lg bg-zinc-900 text-xs font-medium text-white hover:bg-zinc-800 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>첫 반복 루틴 만들기</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <ul className="space-y-2.5">
@@ -339,6 +391,19 @@ export function RecurrenceManagerModal({
         }}
         onClose={() => setEditingRuleId(null)}
       />
+
+      {/* Import recurring series from Google Calendar */}
+      {isCalendarConfigured && (
+        <CalendarImportModal
+          isOpen={importingFromCalendar}
+          entries={entries}
+          existingRules={rules}
+          isCalendarSyncing={isCalendarSyncing}
+          onRefreshCalendar={onRefreshCalendar}
+          onConvert={onConvertCalendarSeries}
+          onClose={() => setImportingFromCalendar(false)}
+        />
+      )}
     </>
   );
 }

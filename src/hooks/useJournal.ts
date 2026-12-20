@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CalendarAuthError,
+  CalendarSeriesDeleteUnsupportedError,
   googleCalendarService,
   isFullDateKey,
 } from '../services/googleCalendar';
@@ -57,6 +58,23 @@ export interface CreateRecurringTaskParams {
   content: string;
   priority?: boolean;
   rule: RecurrenceRuleConfig;
+}
+
+export interface ConvertCalendarSeriesItem {
+  seriesBaseId: string;
+  sampleGoogleEventId: string;
+  title: string;
+  entryIds: string[];
+  googleEventIds: string[];
+  rule: RecurrenceRuleConfig;
+}
+
+export interface ConvertCalendarSeriesResult {
+  createdRuleCount: number;
+  deletedCalendarSeriesCount: number;
+  deletedLocalEventCount: number;
+  appsScriptUpdateNeeded: boolean;
+  calendarDeleteErrorCount: number;
 }
 
 export interface UpdateRecurrenceRuleParams {
@@ -2364,6 +2382,91 @@ export function useJournal(
     []
   );
 
+  const convertCalendarSeriesToRecurringTasks = useCallback(
+    async (
+      items: ConvertCalendarSeriesItem[],
+      options: { deleteFromCalendar: boolean }
+    ): Promise<ConvertCalendarSeriesResult> => {
+      const result: ConvertCalendarSeriesResult = {
+        createdRuleCount: 0,
+        deletedCalendarSeriesCount: 0,
+        deletedLocalEventCount: 0,
+        appsScriptUpdateNeeded: false,
+        calendarDeleteErrorCount: 0,
+      };
+
+      if (items.length === 0) return result;
+      const todayKey = getTodayKey();
+
+      for (const item of items) {
+        const created = await createRecurringTask({
+          anchorDateKey: item.rule.startDateKey || todayKey,
+          content: item.title,
+          priority: false,
+          rule: item.rule,
+        });
+        if (created) {
+          result.createdRuleCount += 1;
+        }
+
+        if (!options.deleteFromCalendar) {
+          continue;
+        }
+
+        if (result.appsScriptUpdateNeeded) {
+          continue;
+        }
+
+        let calendarDeleted = false;
+        if (googleCalendarService.isConfigured()) {
+          try {
+            await googleCalendarService.deleteEventSeries(
+              item.seriesBaseId,
+              item.sampleGoogleEventId
+            );
+            calendarDeleted = true;
+            result.deletedCalendarSeriesCount += 1;
+          } catch (err) {
+            if (err instanceof CalendarSeriesDeleteUnsupportedError) {
+              result.appsScriptUpdateNeeded = true;
+            } else {
+              console.error('Failed to delete Google Calendar series:', err);
+              result.calendarDeleteErrorCount += 1;
+            }
+          }
+        }
+
+        if (calendarDeleted && item.entryIds.length > 0) {
+          const now = Date.now();
+          for (const rawId of item.googleEventIds) {
+            recentlyReplacedGoogleIdsRef.current.set(
+              normalizeGoogleEventId(rawId),
+              now
+            );
+          }
+
+          const idSet = new Set(item.entryIds);
+          entriesRef.current = entriesRef.current.filter(
+            (e) => !idSet.has(e.id)
+          );
+          setEntries(entriesRef.current);
+
+          const BATCH_SIZE = 12;
+          for (let i = 0; i < item.entryIds.length; i += BATCH_SIZE) {
+            const chunk = item.entryIds.slice(i, i + BATCH_SIZE);
+            await Promise.all(
+              chunk.map((id) => journalRepository.deleteEntry(id))
+            );
+          }
+          result.deletedLocalEventCount += item.entryIds.length;
+        }
+      }
+
+      return result;
+    },
+    [createRecurringTask]
+  );
+
   return {
     entries,
     recurrenceRules,
@@ -2379,6 +2482,7 @@ export function useJournal(
     updateRecurrenceRule,
     toggleRecurrenceRuleActive,
     deleteRecurrenceRule,
+    convertCalendarSeriesToRecurringTasks,
     toggleTaskStatus,
     togglePriority,
     setEntryIndent,
