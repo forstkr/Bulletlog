@@ -18,6 +18,13 @@ export class CalendarAuthError extends Error {
   }
 }
 
+export class CalendarSeriesDeleteUnsupportedError extends Error {
+  constructor(message = 'Apps Script에 반복 일정 삭제(deleteSeries) 업데이트가 필요합니다.') {
+    super(message);
+    this.name = 'CalendarSeriesDeleteUnsupportedError';
+  }
+}
+
 export interface GoogleCalendarEventResult {
   googleEventId: string;
   googleUpdatedAt: string;
@@ -53,6 +60,10 @@ interface AppsScriptMutateResponse extends AppsScriptBaseResponse {
   updatedAt?: string;
 }
 
+interface AppsScriptDeleteSeriesResponse extends AppsScriptBaseResponse {
+  deletedSeries?: boolean;
+}
+
 type AppsScriptPayload =
   | {
       idToken: string;
@@ -79,6 +90,12 @@ type AppsScriptPayload =
       idToken: string;
       action: 'delete';
       googleEventId: string;
+    }
+  | {
+      idToken: string;
+      action: 'deleteSeries';
+      seriesBaseId: string;
+      sampleGoogleEventId: string | null;
     };
 
 export function isFullDateKey(dateKey: string): boolean {
@@ -272,6 +289,36 @@ export class GoogleCalendarService {
       action: 'delete',
       googleEventId,
     });
+  }
+
+  /**
+   * Outbound: Delete an entire Google Calendar recurring event series via Apps Script.
+   * Throws CalendarSeriesDeleteUnsupportedError if the deployed Apps Script does not yet support `deleteSeries`.
+   */
+  async deleteEventSeries(
+    seriesBaseId: string,
+    sampleGoogleEventId: string | null
+  ): Promise<{ deletedSeries: boolean }> {
+    if (!seriesBaseId) return { deletedSeries: false };
+
+    const idToken = await this.getIdToken();
+    try {
+      const data = await this.postAction<AppsScriptDeleteSeriesResponse>({
+        idToken,
+        action: 'deleteSeries',
+        seriesBaseId,
+        sampleGoogleEventId,
+      });
+      return { deletedSeries: Boolean(data.deletedSeries) };
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        err.message.toLowerCase().includes('unknown action')
+      ) {
+        throw new CalendarSeriesDeleteUnsupportedError();
+      }
+      throw err;
+    }
   }
 }
 
