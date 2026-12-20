@@ -17,6 +17,8 @@ import type {
   JournalEntry,
   JournalEntryPatch,
   LogScope,
+  RecurrenceRuleConfig,
+  RecurrenceRuleEntry,
 } from '../types/journal';
 import { CalendarSyncQueue } from '../utils/calendarSyncQueue';
 import { getTodayKey } from '../utils/date';
@@ -29,6 +31,16 @@ import {
   findLinkedDailyForMonthly,
 } from '../utils/entryLinks';
 import { generateId, parseEventTimeAndContent } from '../utils/rapidInput';
+import {
+  RECURRENCE_RULE_DATE_KEY,
+  buildRecurringInstanceId,
+  computeMaterializationDates,
+  getHorizonEndDateKey,
+  isRecurrenceRuleDoc,
+  matchesRecurrenceDate,
+  sanitizeRecurrenceRuleConfig,
+  sortRecurrenceRules,
+} from '../utils/recurrence';
 import { readCachedEntries, writeCachedEntries } from '../utils/startupCache';
 
 export interface CreateEntryParams {
@@ -38,6 +50,19 @@ export interface CreateEntryParams {
   rawText: string;
   priority?: boolean;
   indent?: 0 | 1;
+}
+
+export interface CreateRecurringTaskParams {
+  anchorDateKey: string;
+  content: string;
+  priority?: boolean;
+  rule: RecurrenceRuleConfig;
+}
+
+export interface UpdateRecurrenceRuleParams {
+  content: string;
+  priority?: boolean;
+  rule: RecurrenceRuleConfig;
 }
 
 export interface SendToTodayResult {
@@ -224,8 +249,14 @@ export function useJournal(
     initialCacheRef.current = readCachedEntries(sessionEmail);
   }
 
-  const [entries, setEntries] = useState<JournalEntry[]>(
-    () => initialCacheRef.current ?? []
+  const [entries, setEntries] = useState<JournalEntry[]>(() =>
+    (initialCacheRef.current ?? []).filter((item) => !isRecurrenceRuleDoc(item))
+  );
+  const [recurrenceRules, setRecurrenceRules] = useState<RecurrenceRuleEntry[]>(
+    () =>
+      sortRecurrenceRules(
+        (initialCacheRef.current ?? []).filter(isRecurrenceRuleDoc)
+      )
   );
   const [hasCachedEntries, setHasCachedEntries] = useState<boolean>(
     () => initialCacheRef.current !== null
@@ -240,12 +271,16 @@ export function useJournal(
   const entriesRef = useRef<JournalEntry[]>(entries);
   entriesRef.current = entries;
 
+  const recurrenceRulesRef = useRef<RecurrenceRuleEntry[]>(recurrenceRules);
+  recurrenceRulesRef.current = recurrenceRules;
+
   const sessionEmailRef = useRef<string | null>(sessionEmail);
   sessionEmailRef.current = sessionEmail;
 
   const cacheWriteTimerRef = useRef<number | null>(null);
   const hasLoadedSnapshotRef = useRef(false);
   const calendarSyncInFlightRef = useRef(false);
+  const recurrenceMaterializingRef = useRef(false);
   const lastKnownGoogleIdByEntryRef = useRef<Map<string, string>>(new Map());
   const lastSyncedEventSigByEntryRef = useRef<Map<string, string>>(new Map());
   const recentlyReplacedGoogleIdsRef = useRef<Map<string, number>>(new Map());
@@ -408,6 +443,8 @@ export function useJournal(
       setHasLoadedSnapshot(false);
       setHasCachedEntries(false);
       setEntries([]);
+      setRecurrenceRules([]);
+      recurrenceRulesRef.current = [];
       setSyncError(null);
       setLastCalendarSyncedTime(null);
       return;
@@ -417,25 +454,37 @@ export function useJournal(
     setHasLoadedSnapshot(false);
     setSyncError(null);
 
-    const scheduleCacheWrite = (nextEntries: JournalEntry[]) => {
+    const scheduleCacheWrite = (nextRawEntries: JournalEntry[]) => {
       if (cacheWriteTimerRef.current !== null) {
         window.clearTimeout(cacheWriteTimerRef.current);
       }
       cacheWriteTimerRef.current = window.setTimeout(() => {
         cacheWriteTimerRef.current = null;
-        writeCachedEntries(sessionEmailRef.current, nextEntries);
+        writeCachedEntries(sessionEmailRef.current, nextRawEntries);
       }, 150);
     };
 
     const unsubscribe = journalRepository.subscribeEntries(
-      (nextEntries) => {
-        entriesRef.current = nextEntries;
+      (nextRawEntries) => {
+        const normalEntries: JournalEntry[] = [];
+        const rawRules: RecurrenceRuleEntry[] = [];
+        for (const item of nextRawEntries) {
+          if (isRecurrenceRuleDoc(item)) {
+            rawRules.push(item);
+          } else {
+            normalEntries.push(item);
+          }
+        }
+        const sortedRules = sortRecurrenceRules(rawRules);
+        entriesRef.current = normalEntries;
+        recurrenceRulesRef.current = sortedRules;
         hasLoadedSnapshotRef.current = true;
-        setEntries(nextEntries);
+        setEntries(normalEntries);
+        setRecurrenceRules(sortedRules);
         setHasLoadedSnapshot(true);
         setHasCachedEntries(true);
         setSyncError(null);
-        scheduleCacheWrite(nextEntries);
+        scheduleCacheWrite(nextRawEntries);
       },
       (err) => {
         hasLoadedSnapshotRef.current = true;
@@ -1390,6 +1439,28 @@ export function useJournal(
       await journalRepository.deleteEntry(id);
       entriesRef.current = entriesRef.current.filter((item) => item.id !== id);
 
+      // Remember skipped date on the parent rule so auto-materializer does not resurrect it
+      if (target && target.scope === 'daily' && target.recurrenceRuleId) {
+        const parentRule = recurrenceRulesRef.current.find(
+          (r) => r.id === target.recurrenceRuleId
+        );
+        if (parentRule) {
+          const existingExcluded = parentRule.recurrenceRule.excludedDateKeys ?? [];
+          if (!existingExcluded.includes(target.dateKey)) {
+            const nextRule = sanitizeRecurrenceRuleConfig({
+              ...parentRule.recurrenceRule,
+              excludedDateKeys: [...existingExcluded, target.dateKey],
+            });
+            recurrenceRulesRef.current = recurrenceRulesRef.current.map((r) =>
+              r.id === parentRule.id ? { ...r, recurrenceRule: nextRule } : r
+            );
+            await journalRepository.updateEntry(parentRule.id, {
+              recurrenceRule: nextRule,
+            });
+          }
+        }
+      }
+
       if (
         target &&
         target.type === 'event' &&
@@ -1839,8 +1910,463 @@ export function useJournal(
     []
   );
 
+  /**
+   * Creates missing daily task occurrences for the given recurrence rules
+   * within [fromDateKey, toDateKey] using deterministic IDs so concurrent
+   * tabs/devices never duplicate entries.
+   */
+  const materializeMissingForRules = useCallback(
+    async (
+      rulesToProcess: RecurrenceRuleEntry[],
+      fromDateKey: string,
+      toDateKey: string
+    ): Promise<number> => {
+      const activeRules = rulesToProcess.filter((r) => r.recurrenceRule.active);
+      if (activeRules.length === 0) return 0;
+
+      const workingEntries = [...entriesRef.current];
+      const toCreate: JournalEntry[] = [];
+      const now = Date.now();
+
+      for (const ruleDoc of activeRules) {
+        const coveredDates = new Set(
+          workingEntries
+            .filter(
+              (item) =>
+                item.scope === 'daily' && item.recurrenceRuleId === ruleDoc.id
+            )
+            .map((item) => item.dateKey)
+        );
+
+        const targetDates = computeMaterializationDates(
+          ruleDoc.recurrenceRule,
+          fromDateKey,
+          toDateKey
+        );
+
+        for (const dateKey of targetDates) {
+          if (coveredDates.has(dateKey)) continue;
+
+          const dayItems = workingEntries.filter(
+            (item) => item.scope === 'daily' && item.dateKey === dateKey
+          );
+          const nextOrder =
+            dayItems.length === 0
+              ? 0
+              : Math.max(...dayItems.map((item) => item.order)) + 1;
+
+          const instance: JournalEntry = {
+            id: buildRecurringInstanceId(ruleDoc.id, dateKey),
+            scope: 'daily',
+            dateKey,
+            type: 'task',
+            status: 'open',
+            content: ruleDoc.content,
+            priority: Boolean(ruleDoc.priority),
+            indent: 0,
+            eventTime: null,
+            order: nextOrder,
+            migratedToId: null,
+            sourceMonthlyId: null,
+            googleEventId: null,
+            googleUpdatedAt: null,
+            recurrenceRuleId: ruleDoc.id,
+            recurrenceFrequency: ruleDoc.recurrenceRule.frequency,
+            createdAt: now,
+            updatedAt: now,
+          };
+
+          toCreate.push(instance);
+          workingEntries.push(instance);
+          coveredDates.add(dateKey);
+        }
+      }
+
+      if (toCreate.length === 0) return 0;
+
+      entriesRef.current = workingEntries;
+      setEntries(workingEntries);
+
+      // Write in small parallel batches so Firestore stays responsive
+      const BATCH_SIZE = 12;
+      for (let i = 0; i < toCreate.length; i += BATCH_SIZE) {
+        const chunk = toCreate.slice(i, i + BATCH_SIZE);
+        await Promise.all(chunk.map((item) => journalRepository.addEntry(item)));
+      }
+
+      return toCreate.length;
+    },
+    []
+  );
+
+  // Auto-roll the 1-month materialization window whenever snapshot loads or rules update
+  useEffect(() => {
+    if (!enabled || !hasLoadedSnapshot || recurrenceRules.length === 0) {
+      return;
+    }
+    if (recurrenceMaterializingRef.current) {
+      return;
+    }
+
+    const todayKey = getTodayKey();
+    const horizonEnd = getHorizonEndDateKey(todayKey);
+
+    // Quick check before acquiring lock so idle snapshots do zero work
+    const hasMissing = recurrenceRules.some((ruleDoc) => {
+      if (!ruleDoc.recurrenceRule.active) return false;
+      const covered = new Set(
+        entriesRef.current
+          .filter(
+            (item) =>
+              item.scope === 'daily' && item.recurrenceRuleId === ruleDoc.id
+          )
+          .map((item) => item.dateKey)
+      );
+      const dates = computeMaterializationDates(
+        ruleDoc.recurrenceRule,
+        todayKey,
+        horizonEnd
+      );
+      return dates.some((d) => !covered.has(d));
+    });
+
+    if (!hasMissing) return;
+
+    recurrenceMaterializingRef.current = true;
+    void materializeMissingForRules(recurrenceRules, todayKey, horizonEnd)
+      .catch((err) => {
+        console.error('Failed to materialize recurring tasks:', err);
+      })
+      .finally(() => {
+        recurrenceMaterializingRef.current = false;
+      });
+  }, [enabled, hasLoadedSnapshot, recurrenceRules, materializeMissingForRules]);
+
+  const createRecurringTask = useCallback(
+    async ({
+      anchorDateKey,
+      content,
+      priority = false,
+      rule,
+    }: CreateRecurringTaskParams): Promise<RecurrenceRuleEntry | null> => {
+      const trimmed = content.trim();
+      if (!trimmed) return null;
+
+      const cleanedRule = sanitizeRecurrenceRuleConfig({
+        ...rule,
+        startDateKey: rule.startDateKey || anchorDateKey,
+        active: true,
+      });
+      const now = Date.now();
+      const ruleDoc: RecurrenceRuleEntry = {
+        id: `rec_${generateId()}`,
+        scope: 'future',
+        dateKey: RECURRENCE_RULE_DATE_KEY,
+        type: 'task',
+        status: 'open',
+        content: trimmed,
+        priority: Boolean(priority),
+        indent: 0,
+        eventTime: null,
+        order: 0,
+        migratedToId: null,
+        sourceMonthlyId: null,
+        googleEventId: null,
+        googleUpdatedAt: null,
+        isRecurrenceRule: true,
+        recurrenceRule: cleanedRule,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      try {
+        await journalRepository.addEntry(ruleDoc);
+        const nextRules = sortRecurrenceRules([
+          ...recurrenceRulesRef.current,
+          ruleDoc,
+        ]);
+        recurrenceRulesRef.current = nextRules;
+        setRecurrenceRules(nextRules);
+
+        const todayKey = getTodayKey();
+        const fromDateKey =
+          cleanedRule.startDateKey < todayKey
+            ? cleanedRule.startDateKey
+            : todayKey;
+        const horizonFromToday = getHorizonEndDateKey(todayKey);
+        const horizonFromAnchor = getHorizonEndDateKey(anchorDateKey);
+        const toDateKey =
+          horizonFromAnchor > horizonFromToday
+            ? horizonFromAnchor
+            : horizonFromToday;
+
+        await materializeMissingForRules([ruleDoc], fromDateKey, toDateKey);
+        return ruleDoc;
+      } catch {
+        setSyncError('반복 할 일 저장에 실패했습니다.');
+        return null;
+      }
+    },
+    [materializeMissingForRules]
+  );
+
+  const attachRecurrenceToEntry = useCallback(
+    async (
+      entry: JournalEntry,
+      rule: RecurrenceRuleConfig
+    ): Promise<RecurrenceRuleEntry | null> => {
+      if (entry.scope !== 'daily' || entry.type !== 'task') return null;
+
+      const cleanedRule = sanitizeRecurrenceRuleConfig({
+        ...rule,
+        startDateKey: entry.dateKey,
+        active: true,
+      });
+      const now = Date.now();
+      const ruleDoc: RecurrenceRuleEntry = {
+        id: `rec_${generateId()}`,
+        scope: 'future',
+        dateKey: RECURRENCE_RULE_DATE_KEY,
+        type: 'task',
+        status: 'open',
+        content: entry.content,
+        priority: Boolean(entry.priority),
+        indent: 0,
+        eventTime: null,
+        order: 0,
+        migratedToId: null,
+        sourceMonthlyId: null,
+        googleEventId: null,
+        googleUpdatedAt: null,
+        isRecurrenceRule: true,
+        recurrenceRule: cleanedRule,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      try {
+        await journalRepository.addEntry(ruleDoc);
+        await journalRepository.updateEntry(entry.id, {
+          recurrenceRuleId: ruleDoc.id,
+          recurrenceFrequency: cleanedRule.frequency,
+        });
+
+        const updatedEntries = entriesRef.current.map((item) =>
+          item.id === entry.id
+            ? {
+                ...item,
+                recurrenceRuleId: ruleDoc.id,
+                recurrenceFrequency: cleanedRule.frequency,
+              }
+            : item
+        );
+        entriesRef.current = updatedEntries;
+        setEntries(updatedEntries);
+
+        const nextRules = sortRecurrenceRules([
+          ...recurrenceRulesRef.current,
+          ruleDoc,
+        ]);
+        recurrenceRulesRef.current = nextRules;
+        setRecurrenceRules(nextRules);
+
+        const todayKey = getTodayKey();
+        const fromDateKey =
+          entry.dateKey < todayKey ? entry.dateKey : todayKey;
+        const horizonFromToday = getHorizonEndDateKey(todayKey);
+        const horizonFromEntry = getHorizonEndDateKey(entry.dateKey);
+        const toDateKey =
+          horizonFromEntry > horizonFromToday
+            ? horizonFromEntry
+            : horizonFromToday;
+
+        await materializeMissingForRules([ruleDoc], fromDateKey, toDateKey);
+        return ruleDoc;
+      } catch {
+        setSyncError('반복 설정 저장에 실패했습니다.');
+        return null;
+      }
+    },
+    [materializeMissingForRules]
+  );
+
+  const updateRecurrenceRule = useCallback(
+    async (
+      ruleId: string,
+      { content, priority, rule }: UpdateRecurrenceRuleParams
+    ): Promise<boolean> => {
+      const existingRule = recurrenceRulesRef.current.find(
+        (r) => r.id === ruleId
+      );
+      const trimmed = content.trim();
+      if (!existingRule || !trimmed) return false;
+
+      const cleanedRule = sanitizeRecurrenceRuleConfig(rule);
+      const nextPriority =
+        priority !== undefined ? Boolean(priority) : Boolean(existingRule.priority);
+      const now = Date.now();
+      const updatedRuleDoc: RecurrenceRuleEntry = {
+        ...existingRule,
+        content: trimmed,
+        priority: nextPriority,
+        recurrenceRule: cleanedRule,
+        updatedAt: now,
+      };
+
+      try {
+        await journalRepository.updateEntry(ruleId, {
+          content: trimmed,
+          priority: nextPriority,
+          recurrenceRule: cleanedRule,
+          updatedAt: now,
+        });
+
+        const nextRules = sortRecurrenceRules(
+          recurrenceRulesRef.current.map((r) =>
+            r.id === ruleId ? updatedRuleDoc : r
+          )
+        );
+        recurrenceRulesRef.current = nextRules;
+        setRecurrenceRules(nextRules);
+
+        // Reconcile today & future OPEN instances only; past and done records are preserved
+        const todayKey = getTodayKey();
+        const futureOpen = entriesRef.current.filter(
+          (item) =>
+            item.scope === 'daily' &&
+            item.recurrenceRuleId === ruleId &&
+            item.dateKey >= todayKey &&
+            item.status === 'open'
+        );
+
+        const idsToDelete: string[] = [];
+        const updates: Array<{ id: string; patch: JournalEntryPatch }> = [];
+
+        for (const item of futureOpen) {
+          if (
+            !cleanedRule.active ||
+            !matchesRecurrenceDate(cleanedRule, item.dateKey)
+          ) {
+            idsToDelete.push(item.id);
+          } else if (
+            item.content !== trimmed ||
+            Boolean(item.priority) !== nextPriority ||
+            item.recurrenceFrequency !== cleanedRule.frequency
+          ) {
+            updates.push({
+              id: item.id,
+              patch: {
+                content: trimmed,
+                priority: nextPriority,
+                recurrenceFrequency: cleanedRule.frequency,
+              },
+            });
+          }
+        }
+
+        if (idsToDelete.length > 0) {
+          const deleteSet = new Set(idsToDelete);
+          entriesRef.current = entriesRef.current.filter(
+            (item) => !deleteSet.has(item.id)
+          );
+          setEntries(entriesRef.current);
+          await Promise.all(
+            idsToDelete.map((id) => journalRepository.deleteEntry(id))
+          );
+        }
+
+        if (updates.length > 0) {
+          const patchMap = new Map(updates.map((u) => [u.id, u.patch]));
+          entriesRef.current = entriesRef.current.map((item) => {
+            const p = patchMap.get(item.id);
+            return p ? { ...item, ...p } : item;
+          });
+          setEntries(entriesRef.current);
+          await Promise.all(
+            updates.map((u) => journalRepository.updateEntry(u.id, u.patch))
+          );
+        }
+
+        if (cleanedRule.active) {
+          await materializeMissingForRules(
+            [updatedRuleDoc],
+            todayKey,
+            getHorizonEndDateKey(todayKey)
+          );
+        }
+
+        return true;
+      } catch {
+        setSyncError('반복 규칙 수정에 실패했습니다.');
+        return false;
+      }
+    },
+    [materializeMissingForRules]
+  );
+
+  const toggleRecurrenceRuleActive = useCallback(
+    async (ruleId: string): Promise<boolean> => {
+      const existingRule = recurrenceRulesRef.current.find(
+        (r) => r.id === ruleId
+      );
+      if (!existingRule) return false;
+
+      const nextActive = !existingRule.recurrenceRule.active;
+      return updateRecurrenceRule(ruleId, {
+        content: existingRule.content,
+        priority: Boolean(existingRule.priority),
+        rule: {
+          ...existingRule.recurrenceRule,
+          active: nextActive,
+        },
+      });
+    },
+    [updateRecurrenceRule]
+  );
+
+  const deleteRecurrenceRule = useCallback(
+    async (ruleId: string): Promise<boolean> => {
+      const todayKey = getTodayKey();
+      const futureOpenIds = entriesRef.current
+        .filter(
+          (item) =>
+            item.scope === 'daily' &&
+            item.recurrenceRuleId === ruleId &&
+            item.dateKey >= todayKey &&
+            item.status === 'open'
+        )
+        .map((item) => item.id);
+
+      try {
+        await journalRepository.deleteEntry(ruleId);
+        recurrenceRulesRef.current = recurrenceRulesRef.current.filter(
+          (r) => r.id !== ruleId
+        );
+        setRecurrenceRules(recurrenceRulesRef.current);
+
+        if (futureOpenIds.length > 0) {
+          const idSet = new Set(futureOpenIds);
+          entriesRef.current = entriesRef.current.filter(
+            (item) => !idSet.has(item.id)
+          );
+          setEntries(entriesRef.current);
+          await Promise.all(
+            futureOpenIds.map((id) => journalRepository.deleteEntry(id))
+          );
+        }
+
+        return true;
+      } catch {
+        setSyncError('반복 규칙 삭제에 실패했습니다.');
+        return false;
+      }
+    },
+    []
+  );
+
   return {
     entries,
+    recurrenceRules,
     isLoading,
     hasLoadedSnapshot,
     syncError,
@@ -1848,6 +2374,11 @@ export function useJournal(
     lastCalendarSyncedTime,
     clearSyncError: useCallback(() => setSyncError(null), []),
     createEntry,
+    createRecurringTask,
+    attachRecurrenceToEntry,
+    updateRecurrenceRule,
+    toggleRecurrenceRuleActive,
+    deleteRecurrenceRule,
     toggleTaskStatus,
     togglePriority,
     setEntryIndent,

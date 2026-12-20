@@ -5,6 +5,7 @@ import {
   FileText,
   HelpCircle,
   LogOut,
+  Repeat,
   Search,
 } from 'lucide-react';
 import type { ActiveView } from '../types/journal';
@@ -15,8 +16,10 @@ interface SidebarProps {
   activeView: ActiveView;
   onSelectView: (view: Exclude<ActiveView, 'search'>) => void;
   onOpenSearch: () => void;
+  onOpenRecurrenceManager: () => void;
   onOpenGuide: () => void;
   openTaskCount: number;
+  activeRecurrenceCount: number;
   userEmail?: string | null;
   onSignOut: () => Promise<void>;
 }
@@ -36,8 +39,10 @@ export function Sidebar({
   activeView,
   onSelectView,
   onOpenSearch,
+  onOpenRecurrenceManager,
   onOpenGuide,
   openTaskCount,
+  activeRecurrenceCount,
   userEmail,
   onSignOut,
 }: SidebarProps) {
@@ -110,7 +115,23 @@ export function Sidebar({
         })}
       </nav>
 
-      <div className="px-4 py-4 border-t border-zinc-200/70 space-y-3">
+      <div className="px-4 py-4 border-t border-zinc-200/70 space-y-2">
+        <button
+          type="button"
+          onClick={onOpenRecurrenceManager}
+          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900"
+        >
+          <span className="flex items-center gap-2">
+            <Repeat className="w-4 h-4 text-zinc-400 shrink-0" />
+            <span>반복 루틴</span>
+          </span>
+          {activeRecurrenceCount > 0 && (
+            <span className="font-mono tabular-nums text-[11px] text-zinc-400">
+              {activeRecurrenceCount}
+            </span>
+          )}
+        </button>
+
         <button
           type="button"
           onClick={onOpenGuide}

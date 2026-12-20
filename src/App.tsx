@@ -26,18 +26,28 @@ import type {
   JournalEntry,
   LogScope,
   NavigationTarget,
+  RecurrenceRuleConfig,
 } from './types/journal';
 import { getCurrentMonthKey, getTodayKey, toMonthKey } from './utils/date';
 import {
   getLinkedDeleteBatch,
   isLinkedDailyDuplicateOfOpenMonthly,
 } from './utils/entryLinks';
+import {
+  formatRecurrenceSummary,
+  isFutureRecurringTask,
+} from './utils/recurrence';
 
 const GuideModal = lazy(() =>
   import('./components/GuideModal').then((m) => ({ default: m.GuideModal }))
 );
 const LoginScreen = lazy(() =>
   import('./components/LoginScreen').then((m) => ({ default: m.LoginScreen }))
+);
+const RecurrenceManagerModal = lazy(() =>
+  import('./components/RecurrenceManagerModal').then((m) => ({
+    default: m.RecurrenceManagerModal,
+  }))
 );
 const SearchPanel = lazy(() =>
   import('./components/SearchPanel').then((m) => ({ default: m.SearchPanel }))
@@ -89,6 +99,7 @@ export default function App() {
 
   const {
     entries,
+    recurrenceRules,
     isLoading: isEntriesLoading,
     hasLoadedSnapshot,
     syncError,
@@ -96,6 +107,11 @@ export default function App() {
     lastCalendarSyncedTime,
     clearSyncError,
     createEntry,
+    createRecurringTask,
+    attachRecurrenceToEntry,
+    updateRecurrenceRule,
+    toggleRecurrenceRuleActive,
+    deleteRecurrenceRule,
     toggleTaskStatus,
     togglePriority,
     setEntryIndent,
@@ -124,6 +140,10 @@ export default function App() {
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [guideModalOpen, setGuideModalOpen] = useState(false);
+  const [recurrenceManagerOpen, setRecurrenceManagerOpen] = useState(false);
+  const [recurrenceEditRuleId, setRecurrenceEditRuleId] = useState<
+    string | null
+  >(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [isDeduplicating, setIsDeduplicating] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteBatch | null>(
@@ -528,7 +548,94 @@ export default function App() {
     }
   }, [isDeduplicating, duplicateEvents, purgeDuplicateEntries, showToast]);
 
+  const activeRecurrenceCount = useMemo(
+    () => recurrenceRules.filter((r) => r.recurrenceRule.active).length,
+    [recurrenceRules]
+  );
+
+  const handleCreateRecurringTask = useCallback(
+    async (
+      anchorDateKey: string,
+      content: string,
+      priority: boolean,
+      rule: RecurrenceRuleConfig
+    ) => {
+      const created = await createRecurringTask({
+        anchorDateKey,
+        content,
+        priority,
+        rule,
+      });
+      if (created) {
+        showToast({
+          message: `반복 루틴이 추가되었습니다. (${formatRecurrenceSummary(created.recurrenceRule)})`,
+        });
+      }
+    },
+    [createRecurringTask, showToast]
+  );
+
+  const handleAttachRecurrence = useCallback(
+    async (entry: JournalEntry, rule: RecurrenceRuleConfig) => {
+      const created = await attachRecurrenceToEntry(entry, rule);
+      if (created) {
+        showToast({
+          message: `반복 설정이 적용되었습니다. (${formatRecurrenceSummary(created.recurrenceRule)})`,
+        });
+      }
+    },
+    [attachRecurrenceToEntry, showToast]
+  );
+
+  const handleUpdateRecurrenceRule = useCallback(
+    async (
+      ruleId: string,
+      params: {
+        content: string;
+        priority: boolean;
+        rule: RecurrenceRuleConfig;
+      }
+    ) => {
+      const ok = await updateRecurrenceRule(ruleId, params);
+      if (ok) {
+        showToast({ message: '반복 규칙이 저장되었습니다.' });
+      }
+    },
+    [updateRecurrenceRule, showToast]
+  );
+
+  const handleToggleRecurrenceActive = useCallback(
+    async (ruleId: string) => {
+      const target = recurrenceRules.find((r) => r.id === ruleId);
+      const ok = await toggleRecurrenceRuleActive(ruleId);
+      if (ok && target) {
+        showToast({
+          message: target.recurrenceRule.active
+            ? '반복 루틴을 일시정지했습니다.'
+            : '반복 루틴을 다시 시작했습니다.',
+        });
+      }
+    },
+    [recurrenceRules, toggleRecurrenceRuleActive, showToast]
+  );
+
+  const handleDeleteRecurrenceRule = useCallback(
+    async (ruleId: string) => {
+      const ok = await deleteRecurrenceRule(ruleId);
+      if (ok) {
+        showToast({ message: '반복 루틴을 삭제했습니다.' });
+      }
+    },
+    [deleteRecurrenceRule, showToast]
+  );
+
+  const openRecurrenceManager = useCallback((editRuleId?: string) => {
+    setRecurrenceEditRuleId(editRuleId ?? null);
+    setRecurrenceManagerOpen(true);
+  }, []);
+
   const openTaskCount = useMemo(() => {
+    const todayKey = getTodayKey();
     const openMonthlyIds = new Set(
       visibleEntries
         .filter(
@@ -541,6 +648,7 @@ export default function App() {
       (e) =>
         e.type === 'task' &&
         e.status === 'open' &&
+        !isFutureRecurringTask(e, todayKey) &&
         !isLinkedDailyDuplicateOfOpenMonthly(e, openMonthlyIds)
     ).length;
   }, [visibleEntries]);
@@ -597,8 +705,10 @@ export default function App() {
           setActiveView(view);
         }}
         onOpenSearch={() => setSearchModalOpen(true)}
+        onOpenRecurrenceManager={() => openRecurrenceManager()}
         onOpenGuide={() => setGuideModalOpen(true)}
         openTaskCount={openTaskCount}
+        activeRecurrenceCount={activeRecurrenceCount}
         userEmail={displayEmail}
         onSignOut={handleSignOut}
       />
@@ -612,8 +722,10 @@ export default function App() {
           lastSyncedTime={lastCalendarSyncedTime}
           duplicateCount={duplicateEvents.length}
           isDeduplicating={isDeduplicating}
+          activeRecurrenceCount={activeRecurrenceCount}
           onSync={handleManualCalendarSync}
           onDeduplicate={handleDeduplicateEvents}
+          onOpenRecurrenceManager={() => openRecurrenceManager()}
           onOpenGuide={() => setGuideModalOpen(true)}
         />
 
@@ -692,12 +804,16 @@ export default function App() {
               <DailyLogView
                 dateKey={selectedDateKey}
                 entries={visibleEntries}
+                recurrenceRules={recurrenceRules}
                 highlightId={highlightId}
                 onChangeDate={(nextDate) => {
                   setSelectedDateKey(nextDate);
                   setSelectedMonthKey(toMonthKey(nextDate));
                 }}
                 onCreateEntry={handleCreateEntry}
+                onCreateRecurringTask={handleCreateRecurringTask}
+                onAttachRecurrence={handleAttachRecurrence}
+                onEditRecurrenceRule={(ruleId) => openRecurrenceManager(ruleId)}
                 onToggleTask={toggleTaskStatus}
                 onTogglePriority={togglePriority}
                 onSetIndent={setEntryIndent}
@@ -740,6 +856,32 @@ export default function App() {
             mode="modal"
             onSelectResult={handleNavigate}
             onClose={() => setSearchModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Recurring Routines Manager Modal */}
+      {recurrenceManagerOpen && (
+        <Suspense fallback={null}>
+          <RecurrenceManagerModal
+            isOpen={recurrenceManagerOpen}
+            rules={recurrenceRules}
+            initialEditRuleId={recurrenceEditRuleId}
+            onCreateRule={async ({ anchorDateKey, content, priority, rule }) => {
+              await handleCreateRecurringTask(
+                anchorDateKey,
+                content,
+                priority,
+                rule
+              );
+            }}
+            onUpdateRule={handleUpdateRecurrenceRule}
+            onToggleActive={handleToggleRecurrenceActive}
+            onDeleteRule={handleDeleteRecurrenceRule}
+            onClose={() => {
+              setRecurrenceManagerOpen(false);
+              setRecurrenceEditRuleId(null);
+            }}
           />
         </Suspense>
       )}

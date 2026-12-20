@@ -1,4 +1,10 @@
-import { CalendarCheck2, CopyMinus, HelpCircle, RefreshCw } from 'lucide-react';
+import {
+  CalendarCheck2,
+  CopyMinus,
+  HelpCircle,
+  RefreshCw,
+  Repeat,
+} from 'lucide-react';
 
 interface CalendarSyncBarProps {
   isCalendarConfigured: boolean;
@@ -6,8 +12,10 @@ interface CalendarSyncBarProps {
   lastSyncedTime: string | null;
   duplicateCount: number;
   isDeduplicating: boolean;
+  activeRecurrenceCount: number;
   onSync: () => Promise<void>;
   onDeduplicate: () => Promise<void>;
+  onOpenRecurrenceManager: () => void;
   onOpenGuide: () => void;
 }
 
@@ -17,8 +25,10 @@ export function CalendarSyncBar({
   lastSyncedTime,
   duplicateCount,
   isDeduplicating,
+  activeRecurrenceCount,
   onSync,
   onDeduplicate,
+  onOpenRecurrenceManager,
   onOpenGuide,
 }: CalendarSyncBarProps) {
   return (
@@ -63,6 +73,23 @@ export function CalendarSyncBar({
           )}
         </div>
       )}
+
+      {/* Mobile-only recurring routines manager button */}
+      <button
+        type="button"
+        onClick={onOpenRecurrenceManager}
+        aria-label="반복 루틴 관리"
+        title="반복 루틴"
+        className="md:hidden inline-flex items-center gap-1.5 min-h-[40px] px-2.5 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-600 active:bg-zinc-100 transition-colors shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900"
+      >
+        <Repeat className="w-3.5 h-3.5 shrink-0" />
+        <span>반복</span>
+        {activeRecurrenceCount > 0 && (
+          <span className="font-mono tabular-nums text-[11px] text-zinc-400">
+            {activeRecurrenceCount}
+          </span>
+        )}
+      </button>
 
       {/* Mobile-only usage guide button (>=40x40px touch target) */}
       <button

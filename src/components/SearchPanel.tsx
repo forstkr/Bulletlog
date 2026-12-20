@@ -5,7 +5,12 @@ import type {
   NavigationTarget,
   SearchFilter,
 } from '../types/journal';
-import { formatDailyHeading, formatMonthHeading } from '../utils/date';
+import {
+  formatDailyHeading,
+  formatMonthHeading,
+  getTodayKey,
+} from '../utils/date';
+import { isFutureRecurringTask } from '../utils/recurrence';
 import { BulletGlyph } from './BulletGlyph';
 
 interface SearchPanelProps {
@@ -80,9 +85,32 @@ export function SearchPanel({
 
   const filteredResults = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const todayKey = getTodayKey();
+
+    // For pre-generated future recurring tasks, keep only the nearest upcoming date per rule when searching
+    const nearestFutureDateByRule = new Map<string, string>();
+    if (q) {
+      for (const entry of entries) {
+        if (isFutureRecurringTask(entry, todayKey) && entry.recurrenceRuleId) {
+          const prev = nearestFutureDateByRule.get(entry.recurrenceRuleId);
+          if (!prev || entry.dateKey < prev) {
+            nearestFutureDateByRule.set(entry.recurrenceRuleId, entry.dateKey);
+          }
+        }
+      }
+    }
 
     return entries
       .filter((entry) => {
+        if (isFutureRecurringTask(entry, todayKey)) {
+          if (!q || !entry.recurrenceRuleId) return false;
+          if (
+            nearestFutureDateByRule.get(entry.recurrenceRuleId) !== entry.dateKey
+          ) {
+            return false;
+          }
+        }
+
         if (filter === 'task' && entry.type !== 'task') return false;
         if (
           filter === 'open_task' &&
