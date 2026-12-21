@@ -37,28 +37,38 @@ object EntryBlockSorter {
         return groupOrderedEntriesIntoBlocks(sorted)
     }
 
+    private fun childStatusRank(status: String): Int = when (status) {
+        "cancelled" -> 2
+        "done" -> 1
+        else -> 0
+    }
+
     fun sortEntriesByBlock(entries: List<JournalEntry>): List<BlockSortedItem> {
         val rawBlocks = groupEntriesIntoBlocks(entries)
         val activeBlocks = mutableListOf<EntryBlock>()
-        val doneBlocks = mutableListOf<EntryBlock>()
+        val doneOnlyBlocks = mutableListOf<EntryBlock>()
+        val cancelledBlocks = mutableListOf<EntryBlock>()
 
         for (block in rawBlocks) {
-            if (block.root.status == "done") {
-                doneBlocks.add(block)
-            } else {
-                val sortedChildren = block.children.sortedWith { a, b ->
-                    val aDone = if (a.status == "done") 1 else 0
-                    val bDone = if (b.status == "done") 1 else 0
-                    if (aDone != bDone) {
-                        aDone.compareTo(bDone)
-                    } else {
-                        compareEntriesByOrder(a, b)
+            when (block.root.status) {
+                "cancelled" -> cancelledBlocks.add(block)
+                "done" -> doneOnlyBlocks.add(block)
+                else -> {
+                    val sortedChildren = block.children.sortedWith { a, b ->
+                        val aRank = childStatusRank(a.status)
+                        val bRank = childStatusRank(b.status)
+                        if (aRank != bRank) {
+                            aRank.compareTo(bRank)
+                        } else {
+                            compareEntriesByOrder(a, b)
+                        }
                     }
+                    activeBlocks.add(EntryBlock(root = block.root, children = sortedChildren))
                 }
-                activeBlocks.add(EntryBlock(root = block.root, children = sortedChildren))
             }
         }
 
+        val settledBlocks = doneOnlyBlocks + cancelledBlocks
         val items = mutableListOf<BlockSortedItem>()
 
         for (block in activeBlocks) {
@@ -80,7 +90,7 @@ object EntryBlockSorter {
             }
         }
 
-        for (block in doneBlocks) {
+        for (block in settledBlocks) {
             items.add(
                 BlockSortedItem(
                     entry = block.root,

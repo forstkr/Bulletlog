@@ -78,6 +78,31 @@ class EntryBlockSorterTest {
     }
 
     @Test
+    fun sortEntriesByBlockPlacesCancelledAtVeryBottom() {
+        val entries = listOf(
+            entry(id = "cancelledParent", status = "cancelled", indent = 0, order = 0),
+            entry(id = "doneParent", status = "done", indent = 0, order = 1),
+            entry(id = "activeParent", status = "open", indent = 0, order = 2),
+            entry(id = "childCancelled", status = "cancelled", indent = 1, order = 3),
+            entry(id = "childDone", status = "done", indent = 1, order = 4),
+            entry(id = "childOpen", status = "open", indent = 1, order = 5),
+        )
+
+        val sorted = EntryBlockSorter.sortEntriesByBlock(entries)
+        assertEquals(
+            listOf(
+                "activeParent",
+                "childOpen",
+                "childDone",
+                "childCancelled",
+                "doneParent",
+                "cancelledParent",
+            ),
+            sorted.map { it.entry.id },
+        )
+    }
+
+    @Test
     fun computeTogglePlanHandlesAllTypesAndStatuses() {
         assertNull(EntryBlockSorter.computeTogglePlan(entry("n1", type = "note")))
         assertNull(EntryBlockSorter.computeTogglePlan(entry("e1", type = "event")))

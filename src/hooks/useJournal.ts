@@ -145,7 +145,9 @@ function computeInsertOrderPlan(
   }
 
   const blocks = groupEntriesIntoBlocks(matching);
-  const activeBlocks = blocks.filter((b) => b.root.status !== 'done');
+  const activeBlocks = blocks.filter(
+    (b) => b.root.status !== 'done' && b.root.status !== 'cancelled'
+  );
 
   if (activeBlocks.length === 0) {
     const maxOrder = Math.max(...matching.map((item) => item.order));

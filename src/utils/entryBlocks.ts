@@ -79,33 +79,44 @@ export function flattenEntryBlocks(blocks: EntryBlock[]): JournalEntry[] {
 }
 
 /**
- * Block-aware completion sorting:
- * - Blocks whose `root.status !== 'done'` (`activeBlocks`) stay at the top.
- * - Blocks whose `root.status === 'done'` (`doneBlocks`) move together with
- *   all of their indented `children` to the bottom.
- * - Within an active block, completed (`status === 'done'`) children settle
- *   at the end of that parent's `children` without leaving the parent block.
- * - Marks each child of a done parent with `isUnderDoneParent: true`.
+ * Block-aware completion & cancellation sorting:
+ * - Blocks whose `root.status` is neither `'done'` nor `'cancelled'` (`activeBlocks`) stay at the top.
+ * - Blocks whose `root.status === 'done'` follow active blocks.
+ * - Blocks whose `root.status === 'cancelled'` settle at the very bottom of the list.
+ * - Within an active block, children settle in order: active -> done -> cancelled.
+ * - Marks each child of a done/cancelled parent with `isUnderDoneParent: true`.
  */
+function getChildStatusRank(status: JournalEntry['status']): number {
+  if (status === 'cancelled') return 2;
+  if (status === 'done') return 1;
+  return 0;
+}
+
 export function sortEntriesByBlock(
   entries: JournalEntry[]
 ): SortedEntriesByBlockResult {
   const rawBlocks = groupEntriesIntoBlocks(entries);
 
   const activeBlocks: EntryBlock[] = [];
-  const doneBlocks: EntryBlock[] = [];
+  const doneOnlyBlocks: EntryBlock[] = [];
+  const cancelledBlocks: EntryBlock[] = [];
 
   for (const block of rawBlocks) {
-    if (block.root.status === 'done') {
-      doneBlocks.push({
+    if (block.root.status === 'cancelled') {
+      cancelledBlocks.push({
+        root: block.root,
+        children: [...block.children],
+      });
+    } else if (block.root.status === 'done') {
+      doneOnlyBlocks.push({
         root: block.root,
         children: [...block.children],
       });
     } else {
       const sortedChildren = [...block.children].sort((a, b) => {
-        const aDone = a.status === 'done' ? 1 : 0;
-        const bDone = b.status === 'done' ? 1 : 0;
-        if (aDone !== bDone) return aDone - bDone;
+        const aRank = getChildStatusRank(a.status);
+        const bRank = getChildStatusRank(b.status);
+        if (aRank !== bRank) return aRank - bRank;
         return compareEntriesByOrder(a, b);
       });
       activeBlocks.push({
@@ -115,6 +126,7 @@ export function sortEntriesByBlock(
     }
   }
 
+  const settledBlocks = [...doneOnlyBlocks, ...cancelledBlocks];
   const items: BlockSortedEntry[] = [];
   let activeEntryCount = 0;
 
@@ -135,7 +147,7 @@ export function sortEntriesByBlock(
     }
   }
 
-  for (const block of doneBlocks) {
+  for (const block of settledBlocks) {
     items.push({
       entry: block.root,
       isUnderDoneParent: false,
@@ -154,7 +166,7 @@ export function sortEntriesByBlock(
     items,
     entries: items.map((item) => item.entry),
     activeBlocks,
-    doneBlocks,
+    doneBlocks: settledBlocks,
     activeEntryCount,
   };
 }
