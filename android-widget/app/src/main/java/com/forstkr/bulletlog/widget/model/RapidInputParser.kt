@@ -85,7 +85,9 @@ object RapidInputParser {
 
         val matching = existingDailyEntries.sortedWith(EntryBlockSorter::compareEntriesByOrder)
         val blocks = EntryBlockSorter.groupOrderedEntriesIntoBlocks(matching)
-        val activeBlocks = blocks.filter { it.root.status != "done" }
+        val activeBlocks = blocks.filter {
+            it.root.status != "done" && it.root.status != "cancelled"
+        }
 
         if (activeBlocks.isEmpty()) {
             val maxOrder = matching.maxOf { it.order }

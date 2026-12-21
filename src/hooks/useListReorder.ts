@@ -56,7 +56,7 @@ export function useListReorder(
 
     for (const block of blocks) {
       nextChildCountMap.set(block.root.id, block.children.length);
-      if (block.root.status === 'done') {
+      if (block.root.status === 'done' || block.root.status === 'cancelled') {
         nextDoneBlocks.push(block);
       } else {
         nextActiveBlocks.push(block);
