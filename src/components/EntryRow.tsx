@@ -398,7 +398,7 @@ export function EntryRow({
                     isCancelled
                       ? 'line-through decoration-neutral-400 text-neutral-400'
                       : isDone
-                        ? 'line-through text-zinc-400'
+                        ? 'text-zinc-400'
                         : isMigratedOrScheduled
                           ? 'text-zinc-400'
                           : entry.priority

@@ -57,8 +57,11 @@ function renderSymbol(type: BulletType, status: TaskStatus) {
       return (
         <span
           aria-hidden="true"
-          className="w-1.5 h-1.5 rounded-full bg-neutral-300"
-        />
+          className="relative inline-flex items-center justify-center w-3.5 h-3.5"
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-neutral-300" />
+          <span className="absolute w-3.5 h-[1.25px] bg-neutral-400 rounded-full" />
+        </span>
       );
     case 'open':
     default:

@@ -300,7 +300,7 @@ private fun WidgetEntryRow(
         append(entry.content)
     }
 
-    val decoration = if (isDone || isCancelled) TextDecoration.LineThrough else TextDecoration.None
+    val decoration = if (isCancelled) TextDecoration.LineThrough else TextDecoration.None
     val fontWeight = if (entry.priority && !isMuted) FontWeight.Medium else FontWeight.Normal
 
     val rowClickAction = if (isTask) {
@@ -327,6 +327,7 @@ private fun WidgetEntryRow(
                 color = ColorProvider(glyphColor),
                 fontSize = 13.sp,
                 fontWeight = if (entry.priority && !isMuted && isTask) FontWeight.Bold else FontWeight.Normal,
+                textDecoration = decoration,
             ),
             maxLines = 1,
         )
