@@ -621,7 +621,7 @@ export function GuideModal({ isOpen, onClose }: GuideModalProps) {
                     <span className="w-7 h-6 flex items-center justify-center shrink-0 font-mono text-sm text-neutral-400">
                       ×
                     </span>
-                    <span className="line-through text-zinc-400">
+                    <span className="text-zinc-400">
                       <span className="text-neutral-400 font-semibold mr-1">*</span>
                       은행 이체하기
                     </span>
