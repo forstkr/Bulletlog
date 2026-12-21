@@ -196,9 +196,9 @@ export function RapidInput({
   const resolvedPlaceholder =
     placeholder ??
     (bulletType === 'task'
-      ? '할 일 입력 (. 할 일, * 중요, o 일정, - 메모)'
+      ? '할 일 입력'
       : bulletType === 'event'
-        ? '일정 입력 (예: 14:30 치과)'
+        ? '일정 입력'
         : '메모 입력');
 
   return (
