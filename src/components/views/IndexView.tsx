@@ -236,7 +236,7 @@ export function IndexView({
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-5 py-8 md:px-10 md:py-10">
+    <div className="w-full px-5 py-6 md:px-10 xl:px-12 md:py-8">
       <header className="mb-10 flex items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-zinc-900">

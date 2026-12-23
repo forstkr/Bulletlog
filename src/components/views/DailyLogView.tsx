@@ -26,7 +26,6 @@ import {
 } from '../../utils/date';
 import { sortEntriesByBlock } from '../../utils/entryBlocks';
 import { isFutureRecurringTask } from '../../utils/recurrence';
-import { DailySidePanel } from '../DailySidePanel';
 import { EntryRow } from '../EntryRow';
 import { MiniDatePicker } from '../MiniDatePicker';
 import { MorningReviewBanner } from '../MorningReviewBanner';
@@ -78,7 +77,6 @@ interface DailyLogViewProps {
     targetDateKey: string
   ) => Promise<void>;
   onSchedule: (entry: JournalEntry, futureMonthKey: string) => Promise<void>;
-  onSendToToday: (entry: JournalEntry) => Promise<void>;
   onDelete: (entry: JournalEntry) => Promise<void>;
   onReorder: (orderedEntries: JournalEntry[]) => Promise<void>;
   onNavigate: (target: NavigationTarget) => void;
@@ -102,7 +100,6 @@ export function DailyLogView({
   onMigrate,
   onMigrateMultiple,
   onSchedule,
-  onSendToToday,
   onDelete,
   onReorder,
   onNavigate,
@@ -150,9 +147,7 @@ export function DailyLogView({
   const isToday = isTodayKey(dateKey);
 
   return (
-    <div className="max-w-2xl lg:max-w-6xl mx-auto px-5 py-8 md:px-10 md:py-10">
-      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px] lg:gap-10 xl:gap-12 lg:items-start">
-        <div className="min-w-0">
+    <div className="w-full px-5 py-6 md:px-10 xl:px-12 md:py-8">
       {/* Date Navigation Header */}
       <header className="mb-8">
         <div className="flex items-center justify-between gap-2 mb-3">
@@ -305,19 +300,6 @@ export function DailyLogView({
           </div>
         )}
       </section>
-        </div>
-
-        {/* Right Side Panel (Desktop lg+): Inline Mini Calendar + Monthly Tasks */}
-        <DailySidePanel
-          selectedDateKey={dateKey}
-          entries={entries}
-          datesWithEntries={datesWithEntries}
-          onSelectDate={onChangeDate}
-          onToggleTask={onToggleTask}
-          onSendToToday={onSendToToday}
-          onNavigate={onNavigate}
-        />
-      </div>
 
       {/* Attach recurrence to an existing daily task via ⋯ menu */}
       <RecurrenceConfigModal
