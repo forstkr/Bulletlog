@@ -49,7 +49,7 @@ export function Sidebar({
   const todayLabel = formatDailyCompact(getTodayKey());
 
   return (
-    <aside className="hidden md:flex md:flex-col w-60 shrink-0 border-r border-zinc-200/80 bg-zinc-50/60 h-screen sticky top-0 select-none">
+    <aside className="hidden md:flex md:flex-col w-56 shrink-0 border-r border-zinc-200/80 bg-zinc-50/60 h-screen sticky top-0 select-none">
       <div className="px-5 pt-6 pb-4">
         <button
           type="button"

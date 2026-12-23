@@ -33,7 +33,7 @@ export function DailyLogSkeleton({ dateKey }: DailyLogSkeletonProps) {
 
   return (
     <div
-      className="w-full px-5 py-6 md:px-10 xl:px-12 md:py-8"
+      className="w-full px-5 py-6 md:px-8 md:py-8"
       role="status"
       aria-live="polite"
       aria-label="기록을 불러오는 중"
@@ -118,7 +118,7 @@ export function DailyLogSkeleton({ dateKey }: DailyLogSkeletonProps) {
 export function ViewLoadingSkeleton() {
   return (
     <div
-      className="w-full px-5 py-6 md:px-10 xl:px-12 md:py-8"
+      className="w-full px-5 py-6 md:px-8 md:py-8"
       role="status"
       aria-label="화면을 불러오는 중"
     >
