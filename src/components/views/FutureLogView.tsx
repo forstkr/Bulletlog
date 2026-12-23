@@ -103,7 +103,7 @@ export function FutureLogView({
   }, [focusMonthKey]);
 
   return (
-    <div className="max-w-5xl mx-auto px-5 py-8 md:px-10 md:py-12">
+    <div className="max-w-6xl mx-auto px-5 py-8 md:px-10 md:py-10">
       <header className="mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-zinc-900">
