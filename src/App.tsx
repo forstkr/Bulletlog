@@ -759,7 +759,7 @@ export default function App() {
         {syncError && (
           <div
             role="alert"
-            className="max-w-3xl mx-auto px-5 pt-4 md:px-10"
+            className="max-w-6xl mx-auto px-5 pt-4 md:px-10"
           >
             <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50/70 px-3.5 py-2.5 text-xs text-red-700">
               <span>{syncError}</span>
@@ -849,6 +849,7 @@ export default function App() {
                 onMigrate={handleMigrate}
                 onMigrateMultiple={handleMigrateMultiple}
                 onSchedule={handleSchedule}
+                onSendToToday={handleSendToToday}
                 onDelete={handleDelete}
                 onReorder={reorderEntries}
                 onNavigate={handleNavigate}
