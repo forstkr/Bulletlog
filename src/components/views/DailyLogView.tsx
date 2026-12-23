@@ -147,7 +147,7 @@ export function DailyLogView({
   const isToday = isTodayKey(dateKey);
 
   return (
-    <div className="w-full px-5 py-6 md:px-10 xl:px-12 md:py-8">
+    <div className="w-full px-5 py-6 md:px-8 md:py-8">
       {/* Date Navigation Header */}
       <header className="mb-8">
         <div className="flex items-center justify-between gap-2 mb-3">

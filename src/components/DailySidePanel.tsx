@@ -68,7 +68,7 @@ export function DailySidePanel({
   return (
     <aside
       aria-label="달력 및 이번 달 할 일"
-      className="hidden lg:flex lg:flex-col w-80 xl:w-[360px] shrink-0 h-screen sticky top-0 overflow-y-auto border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
+      className="hidden lg:flex lg:flex-col w-80 shrink-0 h-screen sticky top-0 overflow-y-auto border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
     >
       {/* Inline Mini Calendar Card */}
       <section className="rounded-xl border border-zinc-200/80 bg-white p-4">
@@ -287,7 +287,7 @@ export function DailySidePanelSkeleton() {
   return (
     <aside
       aria-hidden="true"
-      className="hidden lg:flex lg:flex-col w-80 xl:w-[360px] shrink-0 h-screen sticky top-0 border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
+      className="hidden lg:flex lg:flex-col w-80 shrink-0 h-screen sticky top-0 border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
     >
       <div className="rounded-xl border border-zinc-200/70 bg-white p-4">
         <div className="h-5 w-24 mx-auto rounded skeleton-shimmer mb-4" />

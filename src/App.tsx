@@ -736,7 +736,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-white text-zinc-900 flex flex-col md:flex-row">
+    <div className="min-h-[100dvh] bg-white md:bg-zinc-50/70 text-zinc-900">
+      <div className="w-full max-w-7xl mx-auto min-h-[100dvh] bg-white md:border-x md:border-zinc-200/80 flex flex-col md:flex-row">
       <OfflineIndicator />
 
       {/* Desktop Fixed Sidebar (>=768px) */}
@@ -1007,6 +1008,7 @@ export default function App() {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
