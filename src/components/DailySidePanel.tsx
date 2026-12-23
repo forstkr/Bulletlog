@@ -68,16 +68,16 @@ export function DailySidePanel({
   return (
     <aside
       aria-label="달력 및 이번 달 할 일"
-      className="hidden lg:block lg:sticky lg:top-8 space-y-5"
+      className="hidden lg:flex lg:flex-col w-80 xl:w-[360px] shrink-0 h-screen sticky top-0 overflow-y-auto border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
     >
       {/* Inline Mini Calendar Card */}
-      <section className="rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-4">
+      <section className="rounded-xl border border-zinc-200/80 bg-white p-4">
         <div className="flex items-center justify-between mb-3">
           <button
             type="button"
             onClick={() => setViewMonthKey((m) => getPrevMonthKey(m))}
             aria-label="이전 달"
-            className="flex items-center justify-center w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors"
+            className="flex items-center justify-center w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -93,7 +93,7 @@ export function DailySidePanel({
                   setViewMonthKey(toMonthKey(todayKey));
                   onSelectDate(todayKey);
                 }}
-                className="px-1.5 py-0.5 rounded text-[11px] font-medium text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70 transition-colors"
+                className="px-1.5 py-0.5 rounded text-[11px] font-medium text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors"
               >
                 오늘
               </button>
@@ -104,7 +104,7 @@ export function DailySidePanel({
             type="button"
             onClick={() => setViewMonthKey((m) => getNextMonthKey(m))}
             aria-label="다음 달"
-            className="flex items-center justify-center w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors"
+            className="flex items-center justify-center w-7 h-7 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -140,10 +140,10 @@ export function DailySidePanel({
                   isSelected
                     ? 'bg-zinc-900 text-white font-semibold'
                     : cell.isToday
-                      ? 'bg-white text-zinc-900 font-semibold ring-1 ring-inset ring-zinc-300 hover:bg-zinc-100'
+                      ? 'bg-zinc-100 text-zinc-900 font-semibold hover:bg-zinc-200/80'
                       : cell.inCurrentMonth
-                        ? 'text-zinc-700 hover:bg-zinc-200/60'
-                        : 'text-zinc-300 hover:bg-zinc-100/70'
+                        ? 'text-zinc-700 hover:bg-zinc-100'
+                        : 'text-zinc-300 hover:bg-zinc-50'
                 }`}
               >
                 <span>{cell.dayNumber}</span>
@@ -279,6 +279,30 @@ export function DailySidePanel({
           </div>
         )}
       </section>
+    </aside>
+  );
+}
+
+export function DailySidePanelSkeleton() {
+  return (
+    <aside
+      aria-hidden="true"
+      className="hidden lg:flex lg:flex-col w-80 xl:w-[360px] shrink-0 h-screen sticky top-0 border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
+    >
+      <div className="rounded-xl border border-zinc-200/70 bg-white p-4">
+        <div className="h-5 w-24 mx-auto rounded skeleton-shimmer mb-4" />
+        <div className="grid grid-cols-7 gap-1.5">
+          {Array.from({ length: 35 }).map((_, i) => (
+            <div key={i} className="h-8 rounded-md skeleton-shimmer" />
+          ))}
+        </div>
+      </div>
+      <div className="rounded-xl border border-zinc-200/70 bg-white p-4 space-y-3">
+        <div className="h-4 w-28 rounded skeleton-shimmer" />
+        <div className="h-4 w-3/4 rounded skeleton-shimmer" />
+        <div className="h-4 w-2/3 rounded skeleton-shimmer" />
+        <div className="h-4 w-1/2 rounded skeleton-shimmer" />
+      </div>
     </aside>
   );
 }

@@ -32,7 +32,7 @@ export function CalendarSyncBar({
   onOpenGuide,
 }: CalendarSyncBarProps) {
   return (
-    <div className="max-w-6xl mx-auto px-5 pt-4 md:px-10 md:pt-5 flex items-center justify-end gap-2">
+    <div className="w-full px-5 pt-4 md:px-10 xl:px-12 md:pt-5 flex items-center justify-end gap-2">
       {(isCalendarConfigured || duplicateCount > 0) && (
         <div className="flex items-center gap-2 flex-wrap justify-end">
           {isCalendarConfigured && lastSyncedTime && (

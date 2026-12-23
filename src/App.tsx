@@ -13,6 +13,10 @@ import {
   DailyLogSkeleton,
   ViewLoadingSkeleton,
 } from './components/DailyLogSkeleton';
+import {
+  DailySidePanel,
+  DailySidePanelSkeleton,
+} from './components/DailySidePanel';
 import { MobileTabBar } from './components/MobileTabBar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { Sidebar } from './components/Sidebar';
@@ -680,6 +684,17 @@ export default function App() {
     ).length;
   }, [visibleEntries]);
 
+  const dailyDatesWithEntries = useMemo(() => {
+    const todayKey = getTodayKey();
+    const set = new Set<string>();
+    visibleEntries.forEach((e) => {
+      if (e.scope === 'daily' && !isFutureRecurringTask(e, todayKey)) {
+        set.add(e.dateKey);
+      }
+    });
+    return set;
+  }, [visibleEntries]);
+
   if (authStatus === 'loading' && !hasCachedSession) {
     return (
       <div className="min-h-[100dvh] bg-white text-zinc-900 flex items-center justify-center px-6">
@@ -740,7 +755,7 @@ export default function App() {
         onSignOut={handleSignOut}
       />
 
-      {/* Main Content Area */}
+      {/* Main Center Content Area */}
       <main className="flex-1 min-w-0 pb-24 md:pb-12">
         {/* Compact Calendar Sync Header Bar */}
         <CalendarSyncBar
@@ -759,7 +774,7 @@ export default function App() {
         {syncError && (
           <div
             role="alert"
-            className="max-w-6xl mx-auto px-5 pt-4 md:px-10"
+            className="w-full px-5 pt-4 md:px-10 xl:px-12"
           >
             <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50/70 px-3.5 py-2.5 text-xs text-red-700">
               <span>{syncError}</span>
@@ -849,7 +864,6 @@ export default function App() {
                 onMigrate={handleMigrate}
                 onMigrateMultiple={handleMigrateMultiple}
                 onSchedule={handleSchedule}
-                onSendToToday={handleSendToToday}
                 onDelete={handleDelete}
                 onReorder={reorderEntries}
                 onNavigate={handleNavigate}
@@ -866,6 +880,25 @@ export default function App() {
           </Suspense>
         )}
       </main>
+
+      {/* Desktop Docked Right Pane (>=1024px) on Daily Log: Inline Mini Calendar + Monthly Tasks */}
+      {activeView === 'daily' &&
+        (isEntriesLoading ? (
+          <DailySidePanelSkeleton />
+        ) : (
+          <DailySidePanel
+            selectedDateKey={selectedDateKey}
+            entries={visibleEntries}
+            datesWithEntries={dailyDatesWithEntries}
+            onSelectDate={(nextDate) => {
+              setSelectedDateKey(nextDate);
+              setSelectedMonthKey(toMonthKey(nextDate));
+            }}
+            onToggleTask={toggleTaskStatus}
+            onSendToToday={handleSendToToday}
+            onNavigate={handleNavigate}
+          />
+        ))}
 
       {/* Mobile Fixed Bottom Tab Bar (<768px) */}
       <MobileTabBar

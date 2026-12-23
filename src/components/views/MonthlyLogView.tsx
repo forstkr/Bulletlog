@@ -183,7 +183,7 @@ export function MonthlyLogView({
   }, [entries, monthKey]);
 
   return (
-    <div className="max-w-6xl mx-auto px-5 py-8 md:px-10 md:py-12">
+    <div className="w-full px-5 py-6 md:px-10 xl:px-12 md:py-8">
       {/* Month navigation header */}
       <header className="mb-6 md:mb-10 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2">
