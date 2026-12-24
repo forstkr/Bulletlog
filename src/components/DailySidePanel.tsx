@@ -68,7 +68,7 @@ export function DailySidePanel({
   return (
     <aside
       aria-label="달력 및 이번 달 할 일"
-      className="hidden lg:flex lg:flex-col w-80 shrink-0 h-screen sticky top-0 overflow-y-auto border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
+      className="hidden lg:flex lg:flex-col w-[360px] xl:w-[380px] shrink-0 h-screen sticky top-0 overflow-y-auto border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
     >
       {/* Inline Mini Calendar Card */}
       <section className="rounded-xl border border-zinc-200/80 bg-white p-4">
@@ -215,7 +215,7 @@ export function DailySidePanel({
               return (
                 <li
                   key={task.id}
-                  className={`group flex items-start gap-1 rounded-lg px-1 py-1 hover:bg-zinc-50 transition-colors ${
+                  className={`group relative flex items-start gap-1 rounded-lg px-1 py-1 hover:bg-zinc-50 transition-colors ${
                     (task.indent ?? 0) === 1 ? 'pl-5' : ''
                   }`}
                 >
@@ -261,7 +261,7 @@ export function DailySidePanel({
                       onClick={() => void onSendToToday(task)}
                       title="오늘 데일리로 가져오기"
                       aria-label={`${task.content} 오늘로 보내기`}
-                      className="shrink-0 mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-zinc-200/70 hover:text-zinc-900 transition-all whitespace-nowrap"
+                      className="hidden group-hover:inline-flex group-focus-within:inline-flex absolute right-1.5 top-1/2 -translate-y-1/2 items-center gap-0.5 px-2 py-0.5 rounded-md border border-zinc-200/90 bg-white/95 shadow-xs text-[11px] font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors whitespace-nowrap"
                     >
                       <span>오늘로</span>
                       <ArrowRight className="w-3 h-3" />
@@ -287,7 +287,7 @@ export function DailySidePanelSkeleton() {
   return (
     <aside
       aria-hidden="true"
-      className="hidden lg:flex lg:flex-col w-80 shrink-0 h-screen sticky top-0 border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
+      className="hidden lg:flex lg:flex-col w-[360px] xl:w-[380px] shrink-0 h-screen sticky top-0 border-l border-zinc-200/80 bg-zinc-50/40 px-5 py-6 space-y-5"
     >
       <div className="rounded-xl border border-zinc-200/70 bg-white p-4">
         <div className="h-5 w-24 mx-auto rounded skeleton-shimmer mb-4" />
