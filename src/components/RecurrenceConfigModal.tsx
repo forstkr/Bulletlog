@@ -1,5 +1,5 @@
 import { Repeat, Star, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   RecurrenceFrequency,
   RecurrenceRuleConfig,
@@ -71,9 +71,22 @@ export function RecurrenceConfigModal({
   const [active, setActive] = useState(true);
   const [excludedDateKeys, setExcludedDateKeys] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const isComposingRef = useRef(false);
+  const isSavingRef = useRef(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      isComposingRef.current = false;
+      isSavingRef.current = false;
+      setSaving(false);
+      return;
+    }
+
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
     const base = initialRule
       ? sanitizeRecurrenceRuleConfig(initialRule)
       : getDefaultRecurrenceConfig(anchorDateKey, 'daily');
@@ -94,6 +107,8 @@ export function RecurrenceConfigModal({
     setEndDateKey(base.endDateKey ?? '');
     setActive(base.active);
     setExcludedDateKeys(base.excludedDateKeys ?? []);
+    isComposingRef.current = false;
+    isSavingRef.current = false;
     setSaving(false);
   }, [isOpen, initialRule, anchorDateKey, initialContent, initialPriority]);
 
@@ -138,7 +153,8 @@ export function RecurrenceConfigModal({
   };
 
   const handleConfirm = async () => {
-    if (!canSubmit || saving) return;
+    if (!canSubmit || isSavingRef.current) return;
+    isSavingRef.current = true;
     setSaving(true);
     try {
       await onConfirm({
@@ -147,8 +163,10 @@ export function RecurrenceConfigModal({
         priority,
       });
       onClose();
-    } finally {
+    } catch (err) {
+      isSavingRef.current = false;
       setSaving(false);
+      throw err;
     }
   };
 
@@ -206,8 +224,21 @@ export function RecurrenceConfigModal({
                   type="text"
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
+                  onCompositionStart={() => {
+                    isComposingRef.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    isComposingRef.current = false;
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    if (e.key === 'Enter') {
+                      if (
+                        isComposingRef.current ||
+                        e.nativeEvent.isComposing ||
+                        e.keyCode === 229
+                      ) {
+                        return;
+                      }
                       e.preventDefault();
                       void handleConfirm();
                     }
