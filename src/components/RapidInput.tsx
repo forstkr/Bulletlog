@@ -178,7 +178,11 @@ export function RapidInput({
 
     if (e.key === 'Enter') {
       // Prevent duplicate submission during Korean IME composition
-      if (isComposingRef.current || e.nativeEvent.isComposing) {
+      if (
+        isComposingRef.current ||
+        e.nativeEvent.isComposing ||
+        e.keyCode === 229
+      ) {
         return;
       }
       e.preventDefault();

@@ -44,6 +44,31 @@ import {
 } from '../utils/recurrence';
 import { readCachedEntries, writeCachedEntries } from '../utils/startupCache';
 
+function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
+  const idx = list.findIndex((existing) => existing.id === item.id);
+  if (idx === -1) return [...list, item];
+  const next = list.slice();
+  next[idx] = item;
+  return next;
+}
+
+function mergeById<T extends { id: string }>(list: T[], items: T[]): T[] {
+  if (items.length === 0) return list;
+  const next = list.slice();
+  const indexById = new Map<string, number>();
+  next.forEach((existing, idx) => indexById.set(existing.id, idx));
+  for (const item of items) {
+    const existingIdx = indexById.get(item.id);
+    if (existingIdx === undefined) {
+      indexById.set(item.id, next.length);
+      next.push(item);
+    } else {
+      next[existingIdx] = item;
+    }
+  }
+  return next;
+}
+
 export interface CreateEntryParams {
   scope: LogScope;
   dateKey: string;
@@ -1156,13 +1181,13 @@ export function useJournal(
       );
 
       // Keep entriesRef synchronized immediately for consecutive batch migrations
-      entriesRef.current = [
-        ...entriesRef.current.map((item) => {
+      entriesRef.current = mergeById(
+        entriesRef.current.map((item) => {
           const patch = patchMap.get(item.id);
           return patch ? { ...item, ...patch } : item;
         }),
-        ...newBlockEntries,
-      ];
+        newBlockEntries
+      );
 
       if (pushEventToCalendar) {
         void pushCreatedEventToCalendar(newParent);
@@ -1435,13 +1460,13 @@ export function useJournal(
           )
         );
 
-        entriesRef.current = [
-          ...entriesRef.current.map((item) => {
+        entriesRef.current = mergeById(
+          entriesRef.current.map((item) => {
             const patch = patchMap.get(item.id);
             return patch ? { ...item, ...patch } : item;
           }),
-          ...newBlockEntries,
-        ];
+          newBlockEntries
+        );
 
         return { entry: newParent, status: 'sent' };
       } catch {
@@ -1509,7 +1534,7 @@ export function useJournal(
 
       try {
         await journalRepository.addEntry(restored);
-        entriesRef.current = [...entriesRef.current, restored];
+        entriesRef.current = upsertById(entriesRef.current, restored);
         void pushCreatedEventToCalendar(restored);
       } catch {
         setSyncError('항목 복원에 실패했습니다.');
@@ -1746,7 +1771,7 @@ export function useJournal(
           };
 
           await journalRepository.addEntry(created);
-          entriesRef.current = [...entriesRef.current, created];
+          entriesRef.current = upsertById(entriesRef.current, created);
           lastKnownGoogleIdByEntryRef.current.set(
             created.id,
             remote.googleEventId
@@ -2004,8 +2029,9 @@ export function useJournal(
 
       if (toCreate.length === 0) return 0;
 
-      entriesRef.current = workingEntries;
-      setEntries(workingEntries);
+      const mergedEntries = mergeById(entriesRef.current, toCreate);
+      entriesRef.current = mergedEntries;
+      setEntries(mergedEntries);
 
       // Write in small parallel batches so Firestore stays responsive
       const BATCH_SIZE = 12;
@@ -2101,10 +2127,9 @@ export function useJournal(
 
       try {
         await journalRepository.addEntry(ruleDoc);
-        const nextRules = sortRecurrenceRules([
-          ...recurrenceRulesRef.current,
-          ruleDoc,
-        ]);
+        const nextRules = sortRecurrenceRules(
+          upsertById(recurrenceRulesRef.current, ruleDoc)
+        );
         recurrenceRulesRef.current = nextRules;
         setRecurrenceRules(nextRules);
 
@@ -2183,10 +2208,9 @@ export function useJournal(
         entriesRef.current = updatedEntries;
         setEntries(updatedEntries);
 
-        const nextRules = sortRecurrenceRules([
-          ...recurrenceRulesRef.current,
-          ruleDoc,
-        ]);
+        const nextRules = sortRecurrenceRules(
+          upsertById(recurrenceRulesRef.current, ruleDoc)
+        );
         recurrenceRulesRef.current = nextRules;
         setRecurrenceRules(nextRules);
 
