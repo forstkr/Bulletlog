@@ -12,6 +12,7 @@ import {
 } from '../utils/date';
 import { isFutureRecurringTask } from '../utils/recurrence';
 import { BulletGlyph } from './BulletGlyph';
+import { ModalDialog } from './ModalDialog';
 
 interface SearchPanelProps {
   entries: JournalEntry[];
@@ -167,7 +168,11 @@ export function SearchPanel({
       setActiveIndex(
         (prev) => (prev - 1 + filteredResults.length) % filteredResults.length
       );
-    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+    } else if (
+      e.key === 'Enter' &&
+      !e.nativeEvent.isComposing &&
+      e.keyCode !== 229
+    ) {
       e.preventDefault();
       const chosen = filteredResults[activeIndex];
       if (chosen) handleSelect(chosen);
@@ -178,7 +183,7 @@ export function SearchPanel({
     <div
       className={
         mode === 'modal'
-          ? 'w-full max-w-xl rounded-2xl border border-zinc-200 bg-white shadow-2xl shadow-zinc-900/10 overflow-hidden flex flex-col max-h-[78vh]'
+          ? 'flex flex-col min-h-0 flex-1'
           : 'max-w-2xl mx-auto px-5 py-8 flex flex-col'
       }
     >
@@ -193,82 +198,87 @@ export function SearchPanel({
         </header>
       )}
 
-      {/* Search Input Bar */}
-      <div
-        className={
-          mode === 'modal'
-            ? 'flex items-center gap-2.5 px-4 py-3.5 border-b border-zinc-200'
-            : 'flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border border-zinc-200 bg-white focus-within:border-zinc-400 transition-colors'
-        }
-      >
-        <Search className="w-4 h-4 text-zinc-400 shrink-0" />
-        <input
-          ref={inputRef}
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="할 일, 일정, 메모 검색..."
-          aria-label="전체 기록 검색"
-          className="flex-1 min-w-0 bg-transparent text-[15px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
-        />
-        {query && (
-          <button
-            type="button"
-            onClick={() => {
-              setQuery('');
-              inputRef.current?.focus();
-            }}
-            aria-label="검색어 지우기"
-            className="flex items-center justify-center w-8 h-8 md:w-7 md:h-7 rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
-        {mode === 'modal' && onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="검색 닫기"
-            className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-zinc-200 font-mono text-[11px] text-zinc-400 hover:text-zinc-700"
-          >
-            ESC
-          </button>
-        )}
-      </div>
-
-      {/* Filter Bar */}
-      <div
-        className={`flex items-center gap-1.5 overflow-x-auto ${
-          mode === 'modal'
-            ? 'px-4 py-2.5 border-b border-zinc-100 bg-zinc-50/60'
-            : 'mt-4 pb-3 border-b border-zinc-100'
-        }`}
-        role="group"
-        aria-label="기호 필터"
-      >
-        {FILTERS.map((item) => {
-          const active = filter === item.id;
-          return (
+      <search aria-label="기록 검색 및 필터">
+        {/* Search Input Bar */}
+        <div
+          className={
+            mode === 'modal'
+              ? 'flex items-center gap-2.5 px-4 py-3.5 border-b border-zinc-200'
+              : 'flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border border-zinc-200 bg-white focus-within:border-zinc-400 transition-colors'
+          }
+        >
+          <Search
+            aria-hidden="true"
+            className="w-4 h-4 text-zinc-400 shrink-0"
+          />
+          <input
+            ref={inputRef}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="할 일, 일정, 메모 검색..."
+            aria-label="전체 기록 검색"
+            className="flex-1 min-w-0 bg-transparent text-[15px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query && (
             <button
-              key={item.id}
               type="button"
-              onClick={() => setFilter(item.id)}
-              aria-pressed={active}
-              className={`min-h-[36px] md:min-h-[30px] px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                active
-                  ? 'bg-zinc-900 text-white'
-                  : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900'
-              }`}
+              onClick={() => {
+                setQuery('');
+                inputRef.current?.focus();
+              }}
+              aria-label="검색어 지우기"
+              className="flex items-center justify-center w-8 h-8 md:w-7 md:h-7 rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100"
             >
-              {item.label}
+              <X className="w-4 h-4" />
             </button>
-          );
-        })}
-        <span className="ml-auto pl-2 text-xs text-zinc-400 tabular-nums whitespace-nowrap shrink-0">
-          {filteredResults.length}건
-        </span>
-      </div>
+          )}
+          {mode === 'modal' && onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="검색 닫기"
+              className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-zinc-200 font-mono text-[11px] text-zinc-400 hover:text-zinc-700"
+            >
+              ESC
+            </button>
+          )}
+        </div>
+
+        {/* Filter Bar */}
+        <div
+          className={`flex items-center gap-1.5 overflow-x-auto ${
+            mode === 'modal'
+              ? 'px-4 py-2.5 border-b border-zinc-100 bg-zinc-50/60'
+              : 'mt-4 pb-3 border-b border-zinc-100'
+          }`}
+          role="group"
+          aria-label="기호 필터"
+        >
+          {FILTERS.map((item) => {
+            const active = filter === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setFilter(item.id)}
+                aria-pressed={active}
+                className={`min-h-[36px] md:min-h-[30px] px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-zinc-900 text-white'
+                    : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+          <span className="ml-auto pl-2 text-xs text-zinc-400 tabular-nums whitespace-nowrap shrink-0">
+            {filteredResults.length}건
+          </span>
+        </div>
+      </search>
 
       {/* Results List */}
       <div
@@ -365,19 +375,15 @@ export function SearchPanel({
 
   if (mode === 'modal') {
     return (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="전역 검색"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget && onClose) {
-            onClose();
-          }
-        }}
-        className="fixed inset-0 z-50 bg-zinc-950/25 backdrop-blur-[1px] flex items-start justify-center pt-[10vh] px-4"
+      <ModalDialog
+        isOpen
+        onClose={onClose ?? (() => {})}
+        placement="top"
+        ariaLabel="전역 검색"
+        className="max-w-xl max-h-[78dvh] rounded-2xl border border-zinc-200 bg-white shadow-2xl shadow-zinc-900/10"
       >
         {innerContent}
-      </div>
+      </ModalDialog>
     );
   }
 

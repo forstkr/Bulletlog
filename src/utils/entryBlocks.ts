@@ -60,7 +60,7 @@ export function groupOrderedEntriesIntoBlocks(
  */
 export function groupEntriesIntoBlocks(entries: JournalEntry[]): EntryBlock[] {
   if (entries.length === 0) return [];
-  const sorted = [...entries].sort(compareEntriesByOrder);
+  const sorted = entries.toSorted(compareEntriesByOrder);
   return groupOrderedEntriesIntoBlocks(sorted);
 }
 

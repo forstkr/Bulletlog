@@ -1229,7 +1229,7 @@ export function useJournal(
     ): Promise<number> => {
       if (items.length === 0) return 0;
 
-      const orderedItems = [...items].sort(
+      const orderedItems = items.toSorted(
         (a, b) =>
           a.dateKey.localeCompare(b.dateKey) || compareEntriesByOrder(a, b)
       );

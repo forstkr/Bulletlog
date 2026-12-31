@@ -21,6 +21,7 @@ import type {
 import { getTodayKey } from '../utils/date';
 import { formatRecurrenceSummary } from '../utils/recurrence';
 import { CalendarImportModal } from './CalendarImportModal';
+import { ModalDialog } from './ModalDialog';
 import { RecurrenceConfigModal } from './RecurrenceConfigModal';
 
 interface RecurrenceManagerModalProps {
@@ -88,18 +89,6 @@ export function RecurrenceManagerModal({
     }
   }, [isOpen, initialEditRuleId]);
 
-  useEffect(() => {
-    if (!isOpen || creating || editingRuleId || importingFromCalendar) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, creating, editingRuleId, importingFromCalendar, onClose]);
-
   if (!isOpen) return null;
 
   const todayKey = getTodayKey();
@@ -131,17 +120,13 @@ export function RecurrenceManagerModal({
 
   return (
     <>
-      <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-zinc-900/35 backdrop-blur-[1px] p-0 sm:p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="recurrence-manager-title"
-        onClick={onClose}
+      <ModalDialog
+        isOpen={isOpen}
+        onClose={onClose}
+        placement="sheet"
+        ariaLabelledBy="recurrence-manager-title"
+        className="sm:max-w-lg max-h-[82dvh] rounded-t-2xl sm:rounded-xl border border-zinc-200 bg-white shadow-xl"
       >
-        <div
-          className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl border border-zinc-200 bg-white shadow-xl overflow-hidden flex flex-col max-h-[82dvh]"
-          onClick={(e) => e.stopPropagation()}
-        >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 px-5 py-4 border-b border-zinc-100 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
@@ -354,8 +339,7 @@ export function RecurrenceManagerModal({
             데일리 로그에서 개별 수정·삭제하면 그날 1개만 바뀌며, 전체 규칙
             변경은 여기서 관리할 수 있습니다.
           </div>
-        </div>
-      </div>
+      </ModalDialog>
 
       {/* Create new rule modal */}
       <RecurrenceConfigModal

@@ -18,6 +18,7 @@ import {
   DailySidePanelSkeleton,
 } from './components/DailySidePanel';
 import { MobileTabBar } from './components/MobileTabBar';
+import { ModalDialog } from './components/ModalDialog';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { Sidebar } from './components/Sidebar';
 import { DailyLogView } from './components/views/DailyLogView';
@@ -35,7 +36,13 @@ import type {
   NavigationTarget,
   RecurrenceRuleConfig,
 } from './types/journal';
-import { getCurrentMonthKey, getTodayKey, toMonthKey } from './utils/date';
+import {
+  formatDailyCompact,
+  formatMonthHeading,
+  getCurrentMonthKey,
+  getTodayKey,
+  toMonthKey,
+} from './utils/date';
 import {
   getLinkedDeleteBatch,
   isLinkedDailyDuplicateOfOpenMonthly,
@@ -154,6 +161,7 @@ export default function App() {
   >(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [isDeduplicating, setIsDeduplicating] = useState(false);
+  const [dedupeConfirmOpen, setDedupeConfirmOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteBatch | null>(
     null
   );
@@ -176,6 +184,25 @@ export default function App() {
       setToast(null);
     }, 3600);
   }, []);
+
+  // Update document <title> dynamically on SPA view/date transitions
+  useEffect(() => {
+    if (!showAppShell) {
+      document.title = '로그인 | Bulletlog';
+      return;
+    }
+    const viewTitle =
+      activeView === 'daily'
+        ? `데일리 로그 (${formatDailyCompact(selectedDateKey)})`
+        : activeView === 'monthly'
+          ? `먼슬리 로그 (${formatMonthHeading(selectedMonthKey)})`
+          : activeView === 'future'
+            ? '퓨처 로그'
+            : activeView === 'index'
+              ? '인덱스'
+              : '검색';
+    document.title = `${viewTitle} | Bulletlog`;
+  }, [showAppShell, activeView, selectedDateKey, selectedMonthKey]);
 
   useEffect(() => {
     return () => {
@@ -520,7 +547,7 @@ export default function App() {
       if (group.length < 2) return;
 
       // Keep 1 entry: prefer entries with googleEventId, then newest updatedAt / createdAt
-      const sorted = [...group].sort((a, b) => {
+      const sorted = group.toSorted((a, b) => {
         const aHasId = Boolean(a.googleEventId && a.googleEventId.trim());
         const bHasId = Boolean(b.googleEventId && b.googleEventId.trim());
         if (aHasId !== bHasId) return aHasId ? -1 : 1;
@@ -534,20 +561,20 @@ export default function App() {
     return toDelete;
   }, [visibleEntries]);
 
-  const handleDeduplicateEvents = useCallback(async () => {
+  const handleDeduplicateEvents = useCallback(() => {
     if (isDeduplicating || duplicateEvents.length === 0) return;
+    setDedupeConfirmOpen(true);
+  }, [isDeduplicating, duplicateEvents.length]);
 
-    const count = duplicateEvents.length;
-    const confirmed = window.confirm(
-      `불렛로그에 중복 저장된 일정 ${count}개를 정리할까요? (구글 캘린더 원본 일정은 삭제되지 않습니다.)`
-    );
-    if (!confirmed) return;
+  const handleConfirmDeduplicateEvents = useCallback(async () => {
+    if (isDeduplicating || duplicateEvents.length === 0) return;
 
     setIsDeduplicating(true);
     try {
       const deletedCount = await purgeDuplicateEntries(
         duplicateEvents.map((e) => e.id)
       );
+      setDedupeConfirmOpen(false);
       if (deletedCount > 0) {
         showToast({ message: `중복 일정 ${deletedCount}개를 정리했습니다.` });
       }
@@ -738,6 +765,12 @@ export default function App() {
   return (
     <div className="min-h-[100dvh] bg-white md:bg-zinc-50/70 text-zinc-900">
       <div className="w-full max-w-[1360px] mx-auto min-h-[100dvh] bg-white md:border-x md:border-zinc-200/80 flex flex-col md:flex-row">
+      <a
+        href="#main-content"
+        className="visually-hidden fixed top-3 left-3 z-50 rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+      >
+        본문으로 바로가기
+      </a>
       <OfflineIndicator />
 
       {/* Desktop Fixed Sidebar (>=768px) */}
@@ -757,7 +790,11 @@ export default function App() {
       />
 
       {/* Main Center Content Area */}
-      <main className="flex-1 min-w-0 pb-24 md:pb-12">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 min-w-0 pb-24 md:pb-12 focus:outline-none"
+      >
         {/* Compact Calendar Sync Header Bar */}
         <CalendarSyncBar
           isCalendarConfigured={isCalendarConfigured}
@@ -962,6 +999,48 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {/* Duplicate Events Cleanup Confirmation Dialog */}
+      <ModalDialog
+        isOpen={dedupeConfirmOpen}
+        onClose={() => setDedupeConfirmOpen(false)}
+        dismissible={!isDeduplicating}
+        placement="center"
+        ariaLabelledBy="dedupe-confirm-title"
+        className="max-w-sm rounded-2xl border border-zinc-200 bg-white shadow-2xl shadow-zinc-900/10"
+      >
+        <div className="px-5 pt-5 pb-4">
+          <h2
+            id="dedupe-confirm-title"
+            className="text-sm font-semibold text-zinc-900"
+          >
+            중복 일정 정리
+          </h2>
+          <p className="mt-2 text-xs leading-relaxed text-zinc-600">
+            불렛로그에 중복 저장된 일정 {duplicateEvents.length}개를 정리할까요?
+            구글 캘린더 원본 일정은 삭제되지 않습니다.
+          </p>
+        </div>
+        <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-zinc-100 bg-zinc-50/60">
+          <button
+            type="button"
+            autoFocus
+            disabled={isDeduplicating}
+            onClick={() => setDedupeConfirmOpen(false)}
+            className="min-h-[36px] px-3.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-50 transition-colors"
+          >
+            취소
+          </button>
+          <button
+            type="button"
+            disabled={isDeduplicating || duplicateEvents.length === 0}
+            onClick={() => void handleConfirmDeduplicateEvents()}
+            className="min-h-[36px] px-4 py-1.5 rounded-lg bg-zinc-900 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors"
+          >
+            {isDeduplicating ? '정리 중...' : '정리하기'}
+          </button>
+        </div>
+      </ModalDialog>
 
       {/* Bottom-Center Toast Stack (Deferred Delete Undo + Action Feedback) */}
       {(pendingDelete || toast) && (

@@ -16,6 +16,7 @@ import {
   getNextMonthKey,
 } from '../utils/date';
 import { BulletGlyph } from './BulletGlyph';
+import { ModalDialog } from './ModalDialog';
 
 interface MonthlyMigrationModalProps {
   isOpen: boolean;
@@ -56,29 +57,8 @@ export function MonthlyMigrationModal({
   useEffect(() => {
     if (!isOpen) {
       setSchedulingId(null);
-      return;
     }
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        if (schedulingId) {
-          setSchedulingId(null);
-        } else {
-          onClose();
-        }
-      }
-    };
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose, schedulingId]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -94,18 +74,20 @@ export function MonthlyMigrationModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="monthly-migration-title"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      placement="center"
+      ariaLabelledBy="monthly-migration-title"
+      onCancelRequest={() => {
+        if (schedulingId) {
+          setSchedulingId(null);
+          return true;
         }
+        return false;
       }}
-      className="fixed inset-0 z-40 bg-zinc-950/30 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-6"
+      className="max-w-2xl max-h-[85dvh] rounded-2xl border border-zinc-200 bg-white shadow-2xl shadow-zinc-900/10"
     >
-      <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl shadow-zinc-900/10 overflow-hidden">
         {/* Fixed Header */}
         <header className="shrink-0 border-b border-zinc-200 bg-white px-5 pt-5 pb-4 sm:px-7">
           <div className="flex items-start justify-between gap-3">
@@ -303,7 +285,6 @@ export function MonthlyMigrationModal({
             </ul>
           )}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }
