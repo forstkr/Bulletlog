@@ -14,7 +14,7 @@ interface CalendarSyncBarProps {
   isDeduplicating: boolean;
   activeRecurrenceCount: number;
   onSync: () => Promise<void>;
-  onDeduplicate: () => Promise<void>;
+  onDeduplicate: () => void | Promise<void>;
   onOpenRecurrenceManager: () => void;
   onOpenGuide: () => void;
 }

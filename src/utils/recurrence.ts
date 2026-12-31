@@ -318,7 +318,7 @@ export function formatRecurrenceSummary(
 export function sortRecurrenceRules(
   rules: RecurrenceRuleEntry[]
 ): RecurrenceRuleEntry[] {
-  return [...rules].sort((a, b) => {
+  return rules.toSorted((a, b) => {
     if (a.recurrenceRule.active !== b.recurrenceRule.active) {
       return a.recurrenceRule.active ? -1 : 1;
     }

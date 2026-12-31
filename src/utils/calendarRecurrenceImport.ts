@@ -233,7 +233,7 @@ export function detectCalendarRecurringSeries(
   const detected: DetectedCalendarSeries[] = [];
 
   for (const [seriesBaseId, group] of seriesMap.entries()) {
-    const sortedGroup = [...group].sort((a, b) =>
+    const sortedGroup = group.toSorted((a, b) =>
       a.dateKey.localeCompare(b.dateKey)
     );
     const latest = sortedGroup[sortedGroup.length - 1];

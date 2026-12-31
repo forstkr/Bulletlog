@@ -11,6 +11,7 @@ import {
   parseLocalDateKey,
   sanitizeRecurrenceRuleConfig,
 } from '../utils/recurrence';
+import { ModalDialog } from './ModalDialog';
 
 interface RecurrenceConfigModalProps {
   isOpen: boolean;
@@ -112,18 +113,6 @@ export function RecurrenceConfigModal({
     setSaving(false);
   }, [isOpen, initialRule, anchorDateKey, initialContent, initialPriority]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
-
   if (!isOpen) return null;
 
   const draftRule = sanitizeRecurrenceRuleConfig({
@@ -171,17 +160,13 @@ export function RecurrenceConfigModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-zinc-900/35 backdrop-blur-[1px] p-0 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="recurrence-config-title"
-      onClick={onClose}
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      placement="sheet"
+      ariaLabelledBy="recurrence-config-title"
+      className="sm:max-w-md rounded-t-2xl sm:rounded-xl border border-zinc-200 bg-white shadow-xl"
     >
-      <div
-        className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl border border-zinc-200 bg-white shadow-xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-zinc-100">
           <div className="min-w-0">
@@ -486,7 +471,6 @@ export function RecurrenceConfigModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

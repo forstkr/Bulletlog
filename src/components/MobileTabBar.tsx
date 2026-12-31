@@ -39,11 +39,15 @@ export function MobileTabBar({ activeView, onSelectView }: MobileTabBarProps) {
               type="button"
               onClick={() => onSelectView(view)}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center min-h-[44px] gap-0.5 transition-colors focus-visible:outline-none ${
+              className={`flex flex-col items-center justify-center min-h-[44px] gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-900 ${
                 isActive ? 'text-zinc-900' : 'text-zinc-400 active:text-zinc-700'
               }`}
             >
-              <Icon className="w-5 h-5" strokeWidth={isActive ? 2.2 : 1.75} />
+              <Icon
+                aria-hidden="true"
+                className="w-5 h-5"
+                strokeWidth={isActive ? 2.2 : 1.75}
+              />
               <span
                 className={`text-[11px] leading-none whitespace-nowrap ${
                   isActive ? 'font-semibold' : 'font-medium'

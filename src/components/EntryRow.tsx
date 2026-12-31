@@ -206,16 +206,6 @@ export function EntryRow({
     }
   };
 
-  const handleRowKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (isEditing) return;
-
-    if (e.key === 'Tab' && e.target === rowRef.current) {
-      e.preventDefault();
-      const nextIndent: 0 | 1 = e.shiftKey ? 0 : isIndented ? 0 : 1;
-      void onSetIndent(entry, nextIndent);
-    }
-  };
-
   const migratedTarget = entry.migratedToId
     ? allEntries.find((item) => item.id === entry.migratedToId)
     : undefined;
@@ -270,9 +260,7 @@ export function EntryRow({
     <div
       ref={rowRef}
       data-entry-id={entry.id}
-      tabIndex={0}
-      onKeyDown={handleRowKeyDown}
-      className={`group relative rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-300 ${
+      className={`group relative rounded-lg transition-colors ${
         dragProps?.isDragging
           ? 'bg-zinc-100/90 opacity-50 ring-1 ring-zinc-300'
           : highlighted

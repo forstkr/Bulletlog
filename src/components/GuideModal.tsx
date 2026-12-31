@@ -1,5 +1,6 @@
 import { ArrowRight, X } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useState } from 'react';
+import { ModalDialog } from './ModalDialog';
 
 interface GuideModalProps {
   isOpen: boolean;
@@ -175,41 +176,16 @@ const BEGINNER_TIPS = [
 export function GuideModal({ isOpen, onClose }: GuideModalProps) {
   const [activeTab, setActiveTab] = useState<GuideTab>('symbols');
 
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
-
   if (!isOpen) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="guide-modal-title"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
-      className="fixed inset-0 z-50 bg-zinc-950/30 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-6"
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      placement="center"
+      ariaLabelledBy="guide-modal-title"
+      className="max-w-2xl max-h-[85dvh] rounded-2xl border border-zinc-200 bg-white shadow-2xl shadow-zinc-900/10"
     >
-      <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl shadow-zinc-900/10 overflow-hidden">
         {/* Fixed Header */}
         <header className="shrink-0 border-b border-zinc-200 bg-white px-5 pt-5 pb-3 sm:px-7">
           <div className="flex items-center justify-between gap-3">
@@ -737,7 +713,6 @@ export function GuideModal({ isOpen, onClose }: GuideModalProps) {
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

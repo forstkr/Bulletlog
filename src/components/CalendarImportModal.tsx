@@ -22,6 +22,7 @@ import {
 } from '../utils/calendarRecurrenceImport';
 import { getTodayKey } from '../utils/date';
 import { formatRecurrenceSummary } from '../utils/recurrence';
+import { ModalDialog } from './ModalDialog';
 import { RecurrenceConfigModal } from './RecurrenceConfigModal';
 
 interface CalendarImportModalProps {
@@ -72,18 +73,6 @@ export function CalendarImportModal({
       setWarningMessage(null);
     }
   }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen || editingSeriesId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isConverting) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, editingSeriesId, isConverting, onClose]);
 
   if (!isOpen) return null;
 
@@ -157,19 +146,14 @@ export function CalendarImportModal({
 
   return (
     <>
-      <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-zinc-900/35 backdrop-blur-[1px] p-0 sm:p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="calendar-import-title"
-        onClick={() => {
-          if (!isConverting) onClose();
-        }}
+      <ModalDialog
+        isOpen={isOpen}
+        onClose={onClose}
+        dismissible={!isConverting}
+        placement="sheet"
+        ariaLabelledBy="calendar-import-title"
+        className="sm:max-w-lg max-h-[85dvh] rounded-t-2xl sm:rounded-xl border border-zinc-200 bg-white shadow-xl"
       >
-        <div
-          className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl border border-zinc-200 bg-white shadow-xl overflow-hidden flex flex-col max-h-[85dvh]"
-          onClick={(e) => e.stopPropagation()}
-        >
           {/* Header */}
           <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-zinc-100 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
@@ -356,8 +340,7 @@ export function CalendarImportModal({
               </button>
             </div>
           </div>
-        </div>
-      </div>
+      </ModalDialog>
 
       {/* Adjust detected recurrence pattern before converting */}
       <RecurrenceConfigModal
