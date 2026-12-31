@@ -98,31 +98,33 @@ dialog,
   }
 }
 
-/* Native <dialog> modal base styles and scroll containment */
-dialog.modal-dialog {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  max-width: none;
-  max-height: none;
-  overflow: hidden;
-}
+@layer base {
+  /* Native <dialog> modal base resets and scroll containment */
+  dialog.modal-dialog {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    max-width: none;
+    max-height: none;
+    overflow: hidden;
+  }
 
-dialog.modal-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
+  dialog.modal-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
 
-dialog.modal-dialog:modal {
-  overscroll-behavior: contain;
-}
+  dialog.modal-dialog:modal {
+    overscroll-behavior: contain;
+  }
 
-dialog.modal-dialog::backdrop {
-  background: rgb(24 24 27 / 0.35);
-  backdrop-filter: blur(1px);
-  overflow: hidden;
-  overscroll-behavior: contain;
+  dialog.modal-dialog::backdrop {
+    background: rgb(24 24 27 / 0.35);
+    backdrop-filter: blur(1px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
 }
 
 @keyframes bulletlog-shimmer {
