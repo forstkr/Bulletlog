@@ -12,11 +12,13 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.ImageProvider
+import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity as actionStartActivityIntent
@@ -56,6 +58,36 @@ import com.forstkr.bulletlog.widget.worker.WidgetSyncWorker
 
 private val ENTRY_ID_KEY = ActionParameters.Key<String>("entry_id")
 
+private const val TARGET_VISIBLE_ROWS = 6
+// Outer vertical padding (8*2) + header (34) + gaps (5+4) + divider (1) + stroke margin (2)
+internal const val WIDGET_CHROME_HEIGHT_DP = 62f
+
+internal data class WidgetLayoutMetrics(
+    val rowHeightDp: Int,
+    val itemFontSizeSp: Float,
+    val glyphWidthDp: Int,
+    val indentStartDp: Int,
+)
+
+internal fun computeWidgetLayoutMetrics(widgetHeightDp: Float): WidgetLayoutMetrics {
+    val effectiveHeightDp = if (widgetHeightDp >= 120f) widgetHeightDp else 260f
+    val availableListHeightDp = (effectiveHeightDp - WIDGET_CHROME_HEIGHT_DP).coerceAtLeast(0f)
+    val rowHeightDp = (availableListHeightDp / TARGET_VISIBLE_ROWS).toInt().coerceIn(28, 52)
+    val itemFontSizeSp = when {
+        rowHeightDp >= 44 -> 18f
+        rowHeightDp >= 36 -> 17f
+        rowHeightDp >= 31 -> 16f
+        else -> 15f
+    }
+    val glyphWidthDp = if (itemFontSizeSp >= 17f) 22 else 20
+    return WidgetLayoutMetrics(
+        rowHeightDp = rowHeightDp,
+        itemFontSizeSp = itemFontSizeSp,
+        glyphWidthDp = glyphWidthDp,
+        indentStartDp = glyphWidthDp,
+    )
+}
+
 private val ColorZinc900 = Color(0xFF18181B)
 private val ColorZinc600 = Color(0xFF52525B)
 private val ColorZinc500 = Color(0xFF71717A)
@@ -67,6 +99,8 @@ private val ColorRed600 = Color(0xFFDC2626)
 
 class BulletlogGlanceWidget : GlanceAppWidget() {
 
+    override val sizeMode: SizeMode = SizeMode.Exact
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val initialSnapshot = WidgetCacheStore.readAndEmit(context)
         val todayKey = WidgetCacheStore.todayDateKey()
@@ -76,7 +110,11 @@ class BulletlogGlanceWidget : GlanceAppWidget() {
 
         provideContent {
             val liveSnapshot by WidgetCacheStore.snapshotFlow.collectAsState()
-            BulletlogWidgetContent(snapshot = liveSnapshot ?: initialSnapshot)
+            val widgetSize = LocalSize.current
+            BulletlogWidgetContent(
+                snapshot = liveSnapshot ?: initialSnapshot,
+                metrics = computeWidgetLayoutMetrics(widgetSize.height.value),
+            )
         }
     }
 }
@@ -84,6 +122,7 @@ class BulletlogGlanceWidget : GlanceAppWidget() {
 @Composable
 private fun BulletlogWidgetContent(
     snapshot: WidgetSnapshot,
+    metrics: WidgetLayoutMetrics,
 ) {
     val sortedItems = EntryBlockSorter.sortEntriesByBlock(snapshot.entries)
     val openTaskCount = snapshot.entries.count { it.type == "task" && it.status == "open" }
@@ -94,11 +133,11 @@ private fun BulletlogWidgetContent(
         modifier = GlanceModifier
             .fillMaxSize()
             .background(ImageProvider(R.drawable.widget_background))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        // Minimalist Header: Date + Open count on left (opens PWA), Refresh on right
+        // Minimalist Header: Date + Open count on left (opens PWA), Add & Refresh on right
         Row(
-            modifier = GlanceModifier.fillMaxWidth().padding(bottom = 6.dp),
+            modifier = GlanceModifier.fillMaxWidth().height(34.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -111,7 +150,7 @@ private fun BulletlogWidgetContent(
                     text = heading,
                     style = TextStyle(
                         color = ColorProvider(ColorZinc900),
-                        fontSize = 14.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                     maxLines = 1,
@@ -122,7 +161,7 @@ private fun BulletlogWidgetContent(
                         text = "• $openTaskCount",
                         style = TextStyle(
                             color = ColorProvider(ColorZinc500),
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         ),
                         maxLines = 1,
@@ -169,6 +208,8 @@ private fun BulletlogWidgetContent(
             }
         }
 
+        Spacer(modifier = GlanceModifier.height(5.dp))
+
         // Subtle Divider
         Box(
             modifier = GlanceModifier
@@ -177,7 +218,7 @@ private fun BulletlogWidgetContent(
                 .background(ColorProvider(ColorZinc100)),
         ) {}
 
-        Spacer(modifier = GlanceModifier.height(6.dp))
+        Spacer(modifier = GlanceModifier.height(4.dp))
 
         when {
             !snapshot.signedIn -> {
@@ -190,7 +231,7 @@ private fun BulletlogWidgetContent(
                         text = "로그인이 필요합니다",
                         style = TextStyle(
                             color = ColorProvider(ColorZinc500),
-                            fontSize = 13.sp,
+                            fontSize = 15.sp,
                         ),
                     )
                     Spacer(modifier = GlanceModifier.height(10.dp))
@@ -206,7 +247,7 @@ private fun BulletlogWidgetContent(
                             text = "로그인",
                             style = TextStyle(
                                 color = ColorProvider(ColorWhite),
-                                fontSize = 12.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
                         )
@@ -226,7 +267,7 @@ private fun BulletlogWidgetContent(
                         text = "오늘 기록이 없습니다",
                         style = TextStyle(
                             color = ColorProvider(ColorZinc400),
-                            fontSize = 13.sp,
+                            fontSize = 15.sp,
                         ),
                     )
                 }
@@ -242,6 +283,7 @@ private fun BulletlogWidgetContent(
                     ) { item ->
                         WidgetEntryRow(
                             item = item,
+                            metrics = metrics,
                             openWebIntent = openWebIntent,
                         )
                     }
@@ -266,6 +308,7 @@ private fun BulletlogWidgetContent(
 @Composable
 private fun WidgetEntryRow(
     item: BlockSortedItem,
+    metrics: WidgetLayoutMetrics,
     openWebIntent: Intent,
 ) {
     val entry = item.entry
@@ -312,20 +355,19 @@ private fun WidgetEntryRow(
     Row(
         modifier = GlanceModifier
             .fillMaxWidth()
+            .height(metrics.rowHeightDp.dp)
             .padding(
-                start = if (entry.indent == 1) 18.dp else 0.dp,
-                top = 4.dp,
-                bottom = 4.dp,
+                start = if (entry.indent == 1) metrics.indentStartDp.dp else 0.dp,
             )
             .clickable(rowClickAction),
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = glyph,
-            modifier = GlanceModifier.width(18.dp),
+            modifier = GlanceModifier.width(metrics.glyphWidthDp.dp),
             style = TextStyle(
                 color = ColorProvider(glyphColor),
-                fontSize = 13.sp,
+                fontSize = metrics.itemFontSizeSp.sp,
                 fontWeight = if (entry.priority && !isMuted && isTask) FontWeight.Bold else FontWeight.Normal,
                 textDecoration = decoration,
             ),
@@ -336,11 +378,11 @@ private fun WidgetEntryRow(
             modifier = GlanceModifier.defaultWeight(),
             style = TextStyle(
                 color = ColorProvider(if (entry.priority && !isMuted && !isTask) ColorZinc900 else textColor),
-                fontSize = 13.sp,
+                fontSize = metrics.itemFontSizeSp.sp,
                 fontWeight = fontWeight,
                 textDecoration = decoration,
             ),
-            maxLines = 2,
+            maxLines = 1,
         )
     }
 }
